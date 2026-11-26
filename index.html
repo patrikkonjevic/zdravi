@@ -159,6 +159,11 @@
     return d.toISOString().slice(0, 16);
   };
   const getSessions = (ev) => Array.isArray(ev?.sessions) ? ev.sessions : [];
+  const getDoctorPhones = (d) => {
+    if (Array.isArray(d?.phones) && d.phones.length) return d.phones;
+    return d?.phone ? [{ label: '', value: d.phone }] : [];
+  };
+  const getDoctorEmails = (d) => Array.isArray(d?.emails) ? d.emails : [];
 
   function showToast(msg) {
     const t = document.getElementById('toast');
@@ -893,7 +898,10 @@
     } else {
       body = `
         <div class="flex justify-end"><button onclick="openDoctorForm()" class="px-3 py-1.5 rounded-xl bg-stone-900 text-yellow-300 text-xs font-bold">+ Přidat lékaře</button></div>
-        ${state.doctors.length ? `<div class="space-y-2.5">${state.doctors.map(d => `
+        ${state.doctors.length ? `<div class="space-y-2.5">${state.doctors.map(d => {
+          const phones = getDoctorPhones(d);
+          const emails = getDoctorEmails(d);
+          return `
           <div class="bg-white rounded-2xl p-3.5 border border-yellow-300 shadow-sm">
             <div class="flex items-start justify-between gap-2">
               <div>
@@ -907,11 +915,14 @@
                 <button onclick="deleteRecord('health_doctors', '${d.id}')" class="p-1 text-stone-300 hover:text-rose-500">✕</button>
               </div>
             </div>
-            <div class="flex gap-2 mt-3">
-              ${d.phone ? `<a href="tel:${esc(d.phone)}" class="px-3 py-1.5 rounded-xl bg-yellow-300 text-stone-900 text-xs font-bold">📞 ${esc(d.phone)}</a>` : ''}
-              ${d.address ? `<a href="https://maps.google.com/?q=${encodeURIComponent(d.address)}" target="_blank" class="px-3 py-1.5 rounded-xl bg-stone-100 text-stone-800 text-xs font-bold">🗺️ Navigovat</a>` : ''}
-            </div>
-          </div>`).join('')}</div>` : `<div class="bg-white/80 rounded-2xl p-8 border border-dashed border-yellow-400 text-xs text-stone-500 text-center">Zatím žádní uložení lékaři</div>`}`;
+            ${(phones.length || emails.length || d.address) ? `
+            <div class="flex flex-wrap gap-1.5 mt-3">
+              ${phones.map(p => `<a href="tel:${esc(p.value)}" class="px-2.5 py-1.5 rounded-xl bg-yellow-300 text-stone-900 text-xs font-bold">📞 ${p.label ? esc(p.label) + ': ' : ''}${esc(p.value)}</a>`).join('')}
+              ${emails.map(em => `<a href="mailto:${esc(em.value)}" class="px-2.5 py-1.5 rounded-xl bg-amber-100 text-amber-950 text-xs font-bold">✉️ ${em.label ? esc(em.label) + ': ' : ''}${esc(em.value)}</a>`).join('')}
+              ${d.address ? `<a href="https://maps.google.com/?q=${encodeURIComponent(d.address)}" target="_blank" class="px-2.5 py-1.5 rounded-xl bg-stone-100 text-stone-800 text-xs font-bold">🗺️ Navigovat</a>` : ''}
+            </div>` : ''}
+          </div>`;
+        }).join('')}</div>` : `<div class="bg-white/80 rounded-2xl p-8 border border-dashed border-yellow-400 text-xs text-stone-500 text-center">Zatím žádní uložení lékaři</div>`}`;
     }
 
     return `
@@ -1444,8 +1455,29 @@
   }
 
   // --- Lékaři (nový / úprava) ---
+  // --- Lékaři (nový / úprava) ---
+  function renderDoctorContactRow(kind, label = '', value = '') {
+    const isPhone = kind === 'phone';
+    return `
+      <div class="doc-${kind}-row flex items-center gap-1.5">
+        <input type="text" class="contact-label w-28 shrink-0 px-2.5 py-1.5 rounded-xl border border-stone-300 bg-white text-xs"
+          value="${esc(label)}" placeholder="${isPhone ? 'Sestřička...' : 'Recepce...'}" />
+        <input type="${isPhone ? 'tel' : 'email'}" class="contact-value flex-1 min-w-0 px-2.5 py-1.5 rounded-xl border border-stone-300 bg-white text-xs"
+          value="${esc(value)}" placeholder="${isPhone ? '+420 ...' : 'ordinace@...'}" />
+        <button type="button" onclick="this.closest('.doc-${kind}-row').remove()" class="p-1 text-stone-400 hover:text-rose-600 text-xs font-bold">✕</button>
+      </div>`;
+  }
+
+  function addDoctorContactRow(kind) {
+    const list = document.getElementById(`doc-${kind}s-list`);
+    if (list) list.insertAdjacentHTML('beforeend', renderDoctorContactRow(kind));
+  }
+
   function openDoctorForm(editId = '') {
     const d = editId ? state.doctors.find(x => x.id === editId) : null;
+    const phones = d ? getDoctorPhones(d) : [{ label: '', value: '' }];
+    const emails = d ? getDoctorEmails(d) : [];
+
     openModal(`
       <h3 class="text-base font-bold text-stone-900 mb-3">${d ? '✏️ Upravit lékaře' : '👨‍⚕️ Přidat lékaře'}</h3>
       <form onsubmit="saveDoctor(event, '${editId}')" class="space-y-3">
@@ -1454,11 +1486,30 @@
         <div class="grid grid-cols-2 gap-3">
           <div><label class="text-xs font-semibold text-stone-600">Obor</label>
             <input name="specialty" value="${esc(d?.specialty)}" placeholder="Praktik, Ortopedie..." class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
-          <div><label class="text-xs font-semibold text-stone-600">Telefon</label>
-            <input name="phone" value="${esc(d?.phone)}" placeholder="+420 ..." class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+          <div><label class="text-xs font-semibold text-stone-600">Klinika / ordinace</label>
+            <input name="clinic_name" value="${esc(d?.clinic_name)}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
         </div>
-        <div><label class="text-xs font-semibold text-stone-600">Klinika / ordinace</label>
-          <input name="clinic_name" value="${esc(d?.clinic_name)}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+
+        <div class="bg-yellow-50/70 p-3 rounded-2xl border border-yellow-200 space-y-2">
+          <div class="flex items-center justify-between">
+            <label class="text-xs font-bold text-stone-700">📞 Telefony (popis + číslo)</label>
+            <button type="button" onclick="addDoctorContactRow('phone')" class="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-yellow-200 text-stone-900">+ Přidat</button>
+          </div>
+          <div id="doc-phones-list" class="space-y-1.5">
+            ${phones.map(p => renderDoctorContactRow('phone', p.label, p.value)).join('')}
+          </div>
+        </div>
+
+        <div class="bg-yellow-50/70 p-3 rounded-2xl border border-yellow-200 space-y-2">
+          <div class="flex items-center justify-between">
+            <label class="text-xs font-bold text-stone-700">✉️ E-maily (popis + adresa)</label>
+            <button type="button" onclick="addDoctorContactRow('email')" class="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-yellow-200 text-stone-900">+ Přidat</button>
+          </div>
+          <div id="doc-emails-list" class="space-y-1.5">
+            ${emails.map(em => renderDoctorContactRow('email', em.label, em.value)).join('')}
+          </div>
+        </div>
+
         <div><label class="text-xs font-semibold text-stone-600">Adresa</label>
           <input name="address" value="${esc(d?.address)}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
         <div><label class="text-xs font-semibold text-stone-600">Poznámka</label>
@@ -1470,10 +1521,27 @@
   async function saveDoctor(e, editId = '') {
     e.preventDefault();
     const f = new FormData(e.target);
+
+    const phones = [];
+    document.querySelectorAll('#doc-phones-list .doc-phone-row').forEach(row => {
+      const value = row.querySelector('.contact-value')?.value.trim();
+      const label = row.querySelector('.contact-label')?.value.trim() || '';
+      if (value) phones.push({ label, value });
+    });
+
+    const emails = [];
+    document.querySelectorAll('#doc-emails-list .doc-email-row').forEach(row => {
+      const value = row.querySelector('.contact-value')?.value.trim();
+      const label = row.querySelector('.contact-label')?.value.trim() || '';
+      if (value) emails.push({ label, value });
+    });
+
     const payload = {
       name: f.get('name'),
       specialty: f.get('specialty') || null,
-      phone: f.get('phone') || null,
+      phone: phones[0]?.value || null,
+      phones,
+      emails,
       clinic_name: f.get('clinic_name') || null,
       address: f.get('address') || null,
       notes: f.get('notes') || null
