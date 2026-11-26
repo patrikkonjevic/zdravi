@@ -105,9 +105,6 @@
   <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-stone-900 text-yellow-300 text-xs font-semibold shadow-lg hidden"></div>
 
 <script>
-  // =========================================================================
-  // KONFIGURACE SUPABASE – DOPLŇ STEJNÉ ÚDAJE JAKO V GARÁŽI / ROZPOČTU
-  // =========================================================================
   const SUPABASE_URL = 'https://nzxcgnpubmtrldahzgma.supabase.co';
   const SUPABASE_ANON_KEY = 'sb_publishable_ONTmaq5lpo-fjChiIx0fUQ_j6RKNtHT';
 
@@ -126,6 +123,7 @@
     casesFilter: 'active',
     docsFilter: 'all',
     docsSearch: '',
+    showAllUpcoming: false,
     activeCaseId: null,
     profile: null,
     cases: [],
@@ -140,12 +138,25 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
   const fmtDate = (d) => d ? new Date(d).toLocaleDateString('cs-CZ') : '';
   const fmtDateTime = (d) => d ? new Date(d).toLocaleString('cs-CZ', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' }) : '';
+  const fmtPrice = (v) => (v !== null && v !== undefined && v !== '' && !isNaN(Number(v)) && Number(v) > 0)
+    ? Number(v).toLocaleString('cs-CZ', { maximumFractionDigits: 2 }) + ' Kč'
+    : '';
+  const parsePrice = (v) => (v !== null && v !== undefined && String(v).trim() !== '' && !isNaN(Number(v))) ? Number(v) : null;
+  const numVal = (v) => (v !== null && v !== undefined && !isNaN(Number(v))) ? Number(v) : 0;
   const todayISO = () => new Date().toISOString().slice(0, 10);
   const nowLocalISO = () => {
     const d = new Date();
     d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
     return d.toISOString().slice(0, 16);
   };
+  const toLocalInput = (isoStr) => {
+    if (!isoStr) return nowLocalISO();
+    const d = new Date(isoStr);
+    if (isNaN(d)) return nowLocalISO();
+    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+    return d.toISOString().slice(0, 16);
+  };
+  const getSessions = (ev) => Array.isArray(ev?.sessions) ? ev.sessions : [];
 
   function showToast(msg) {
     const t = document.getElementById('toast');
@@ -181,10 +192,43 @@
     return d ? `${d.name}${d.specialty ? ' (' + d.specialty + ')' : ''}` : '';
   }
 
-  function downloadICS(eventId) {
+  function getCaseTotalCost(caseId) {
+    const evSum = state.events.filter(e => e.case_id === caseId).reduce((s, x) => s + numVal(x.price), 0);
+    const medSum = state.meds.filter(m => m.case_id === caseId).reduce((s, x) => s + numVal(x.price), 0);
+    const docSum = state.documents.filter(d => d.case_id === caseId).reduce((s, x) => s + numVal(x.price), 0);
+    return evSum + medSum + docSum;
+  }
+
+  function calcExpenses() {
+    const yr = new Date().getFullYear();
+    const isThisYear = (d) => d && new Date(d).getFullYear() === yr;
+    const sum = (arr, fn) => arr.reduce((s, x) => s + (fn ? (fn(x) ? numVal(x.price) : 0) : numVal(x.price)), 0);
+
+    const eventsAll = sum(state.events);
+    const medsAll = sum(state.meds);
+    const vaccAll = sum(state.vaccinations);
+    const docsAll = sum(state.documents);
+
+    const yearTotal =
+      sum(state.events, x => isThisYear(x.event_date)) +
+      sum(state.meds, x => isThisYear(x.start_date || x.created_at)) +
+      sum(state.vaccinations, x => isThisYear(x.date_administered)) +
+      sum(state.documents, x => isThisYear(x.doc_date || x.created_at));
+
+    return { year: yr, yearTotal, allTotal: eventsAll + medsAll + vaccAll + docsAll, eventsAll, medsAll, vaccAll, docsAll };
+  }
+
+  function priceBadge(val) {
+    const txt = fmtPrice(val);
+    return txt ? `<span class="inline-block text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-900">💰 ${txt}</span>` : '';
+  }
+
+  function downloadICS(eventId, customDateIso = null, customTitle = null) {
     const ev = state.events.find(e => e.id === eventId);
     if (!ev) return;
-    const start = new Date(ev.event_date);
+    const dateToUse = customDateIso || ev.event_date;
+    const titleToUse = customTitle || ev.title;
+    const start = new Date(dateToUse);
     const end = new Date(start.getTime() + 60 * 60 * 1000);
     const fmtICS = (dt) => dt.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
     const doc = state.doctors.find(d => d.id === ev.doctor_id);
@@ -193,10 +237,10 @@
     const ics = [
       'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ZdravotniKarta//CZ',
       'BEGIN:VEVENT',
-      `UID:${ev.id}@zdravotni-karta`,
+      `UID:${ev.id}-${start.getTime()}@zdravotni-karta`,
       `DTSTART:${fmtICS(start)}`,
       `DTEND:${fmtICS(end)}`,
-      `SUMMARY:${ev.title}`,
+      `SUMMARY:${titleToUse}`,
       loc ? `LOCATION:${loc}` : '',
       desc ? `DESCRIPTION:${desc}` : '',
       'END:VEVENT', 'END:VCALENDAR'
@@ -204,7 +248,7 @@
     const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `termin-${ev.event_date.slice(0,10)}.ics`;
+    a.download = `termin-${dateToUse.slice(0,10)}.ics`;
     a.click();
   }
 
@@ -359,40 +403,89 @@
   }
 
   // -------------------- 1. PŘEHLED --------------------
-  function renderDashboard() {
-    const now = new Date();
-    const upcoming = state.events
-      .filter(e => (e.event_type === 'appointment' || e.event_type === 'prevention') && new Date(e.event_date) >= new Date(now.getTime() - 3600000))
-      .sort((a, b) => new Date(a.event_date) - new Date(b.event_date))
-      .slice(0, 5);
+  function buildUpcomingList() {
+    const nowThreshold = new Date(Date.now() - 2 * 3600000);
+    const items = [];
 
+    // Běžné návštěvy a prevence
+    state.events.forEach(e => {
+      if ((e.event_type === 'appointment' || e.event_type === 'prevention') && new Date(e.event_date) >= nowThreshold) {
+        items.push({
+          kind: 'event',
+          date: e.event_date,
+          title: e.title,
+          ev: e
+        });
+      }
+      // Jednotlivé naplánované termíny ze sérií procedur
+      if (e.event_type === 'procedure') {
+        const sessions = getSessions(e);
+        const total = e.total_sessions || sessions.length;
+        sessions.forEach((s, idx) => {
+          if (!s.done && s.date && daysUntil(s.date) >= 0) {
+            items.push({
+              kind: 'proc_session',
+              date: s.date,
+              title: `${e.title} (${idx + 1}/${total})`,
+              ev: e,
+              sessionIdx: idx
+            });
+          }
+        });
+      }
+    });
+
+    items.sort((a, b) => new Date(a.date) - new Date(b.date));
+    return items;
+  }
+
+  function renderDashboard() {
+    const allUpcoming = buildUpcomingList();
+    const upcoming = state.showAllUpcoming ? allUpcoming : allUpcoming.slice(0, 5);
     const activeProcs = state.events.filter(e => e.event_type === 'procedure' && e.total_sessions && e.completed_sessions < e.total_sessions);
     const activeMeds = state.meds.filter(m => m.is_active);
     const activeCases = state.cases.filter(c => c.status === 'active');
     const dueVacc = state.vaccinations.filter(v => v.next_due_date && daysUntil(v.next_due_date) <= 90);
+    const exp = calcExpenses();
 
     return `
-      <!-- Nadcházející termíny -->
+      <!-- Nadcházející termíny (včetně naplánovaných procedur) -->
       <section>
-        <h2 class="text-xs font-extrabold uppercase tracking-wider text-stone-700 mb-2">📅 Nadcházející termíny</h2>
-        ${upcoming.length ? `<div class="space-y-2.5">${upcoming.map(ev => {
-          const d = daysUntil(ev.event_date);
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="text-xs font-extrabold uppercase tracking-wider text-stone-700">📅 Nadcházející termíny (${allUpcoming.length})</h2>
+          ${allUpcoming.length > 5 ? `<button onclick="state.showAllUpcoming=!state.showAllUpcoming;render()" class="text-xs font-bold text-stone-900 underline decoration-yellow-500 decoration-2">${state.showAllUpcoming ? 'Zobrazit méně' : 'Zobrazit vše'}</button>` : ''}
+        </div>
+        ${upcoming.length ? `<div class="space-y-2.5">${upcoming.map(item => {
+          const ev = item.ev;
+          const d = daysUntil(item.date);
           const badge = d === 0 ? 'Dnes' : d === 1 ? 'Zítra' : `Za ${d} dní`;
           const doc = getDoctorName(ev.doctor_id);
           const cTitle = getCaseTitle(ev.case_id);
+          const isProc = item.kind === 'proc_session';
           return `
             <div class="bg-white rounded-2xl p-3.5 border border-yellow-300 shadow-sm">
               <div class="flex items-start justify-between gap-2">
-                <div>
-                  <span class="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-yellow-300 text-stone-900 mb-1">${badge} • ${fmtDateTime(ev.event_date)}</span>
-                  <div class="font-bold text-sm text-stone-900">${esc(ev.title)}</div>
+                <div class="min-w-0">
+                  <div class="flex flex-wrap items-center gap-1.5 mb-1">
+                    <span class="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full ${isProc ? 'bg-amber-200 text-amber-950' : 'bg-yellow-300 text-stone-900'}">${isProc ? '💆 ' : ''}${badge} • ${fmtDateTime(item.date)}</span>
+                  </div>
+                  <div class="font-bold text-sm text-stone-900">${esc(item.title)}</div>
                   ${doc ? `<div class="text-xs text-stone-500 mt-0.5">👨‍⚕️ ${esc(doc)}</div>` : ''}
-                  ${cTitle ? `<button onclick="openCaseDetail('${ev.case_id}')" class="mt-1.5 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-100 text-amber-900">🏷️ ${esc(cTitle)}</button>` : ''}
+                  <div class="flex flex-wrap gap-1.5 mt-1.5">
+                    ${cTitle ? `<button onclick="openCaseDetail('${ev.case_id}')" class="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-100 text-amber-900">🏷️ ${esc(cTitle)}</button>` : ''}
+                    ${!isProc ? priceBadge(ev.price) : ''}
+                  </div>
                 </div>
-                <button onclick="downloadICS('${ev.id}')" title="Přidat do kalendáře" class="p-2 rounded-xl bg-yellow-100 hover:bg-yellow-200 text-xs font-bold text-stone-800 shrink-0">📅 .ics</button>
+                <div class="flex flex-col gap-1.5 shrink-0 items-end">
+                  <div class="flex gap-1">
+                    <button onclick="openEventForm('${ev.event_type}', '${ev.case_id || ''}', '${ev.id}')" title="Upravit" class="p-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-xs">✏️</button>
+                    <button onclick="downloadICS('${ev.id}', '${item.date}', '${esc(item.title).replace(/'/g, "\\'")}')" title="Přidat do kalendáře" class="px-2 py-1.5 rounded-lg bg-yellow-100 hover:bg-yellow-200 text-xs font-bold text-stone-800">📅</button>
+                  </div>
+                  ${isProc ? `<button onclick="toggleProcedureSession('${ev.id}', ${item.sessionIdx})" class="px-2.5 py-1 rounded-lg bg-stone-900 text-yellow-300 text-[11px] font-bold active:scale-95">✓ Splněno</button>` : ''}
+                </div>
               </div>
             </div>`;
-        }).join('')}</div>` : `<div class="bg-white/80 rounded-2xl p-4 border border-dashed border-yellow-400 text-xs text-stone-500 text-center">Žádné naplánované návštěvy</div>`}
+        }).join('')}</div>` : `<div class="bg-white/80 rounded-2xl p-4 border border-dashed border-yellow-400 text-xs text-stone-500 text-center">Žádné naplánované návštěvy ani procedury</div>`}
       </section>
 
       <!-- Probíhající procedury -->
@@ -409,11 +502,14 @@
           <div class="bg-white rounded-2xl border border-yellow-300 shadow-sm divide-y divide-yellow-100">
             ${activeMeds.map(m => `
               <div class="p-3.5 flex items-center justify-between gap-2">
-                <div>
+                <div class="min-w-0">
                   <div class="font-bold text-sm text-stone-900">${esc(m.name)} ${m.dosage ? `<span class="text-stone-500 font-normal">(${esc(m.dosage)})</span>` : ''}</div>
-                  <div class="text-xs text-stone-500">${esc(m.frequency || 'Dle potřeby')}${m.end_date ? ` • do ${fmtDate(m.end_date)}` : ''}</div>
+                  <div class="text-xs text-stone-500">${esc(m.frequency || 'Dle potřeby')}${m.end_date ? ` • do ${fmtDate(m.end_date)}` : ''}${fmtPrice(m.price) ? ` • ${fmtPrice(m.price)}` : ''}</div>
                 </div>
-                ${m.case_id ? `<button onclick="openCaseDetail('${m.case_id}')" class="text-[11px] font-semibold px-2 py-1 rounded-lg bg-amber-100 text-amber-900 shrink-0">🏷️ ${esc(getCaseTitle(m.case_id))}</button>` : ''}
+                <div class="flex items-center gap-1.5 shrink-0">
+                  ${m.case_id ? `<button onclick="openCaseDetail('${m.case_id}')" class="text-[11px] font-semibold px-2 py-1 rounded-lg bg-amber-100 text-amber-900">🏷️ ${esc(getCaseTitle(m.case_id))}</button>` : ''}
+                  <button onclick="openMedForm('${m.id}')" title="Upravit" class="p-1.5 rounded-lg bg-stone-100 text-xs">✏️</button>
+                </div>
               </div>`).join('')}
           </div>` : `<div class="bg-white/80 rounded-2xl p-4 border border-dashed border-yellow-400 text-xs text-stone-500 text-center">Žádné aktivní léky</div>`}
       </section>
@@ -446,28 +542,61 @@
         </div>
         ${activeCases.length ? `
           <div class="grid grid-cols-1 gap-2">
-            ${activeCases.map(c => `
+            ${activeCases.map(c => {
+              const cost = getCaseTotalCost(c.id);
+              return `
               <button onclick="openCaseDetail('${c.id}')" class="text-left bg-white rounded-2xl p-3.5 border border-yellow-300 shadow-sm flex items-center justify-between active:scale-[0.99] transition">
                 <div>
                   <div class="font-bold text-sm text-stone-900">${esc(c.title)}</div>
-                  <div class="text-xs text-stone-500">${c.body_part ? esc(c.body_part) + ' • ' : ''}Od ${fmtDate(c.start_date)}</div>
+                  <div class="text-xs text-stone-500">${c.body_part ? esc(c.body_part) + ' • ' : ''}Od ${fmtDate(c.start_date)}${cost > 0 ? ' • 💰 ' + fmtPrice(cost) : ''}</div>
                 </div>
                 <span class="text-stone-400 text-lg font-bold">›</span>
-              </button>`).join('')}
+              </button>`;
+            }).join('')}
           </div>` : `<div class="bg-white/80 rounded-2xl p-4 border border-dashed border-yellow-400 text-xs text-stone-500 text-center">Žádné otevřené zdravotní kauzy</div>`}
-      </section>`;
+      </section>
+
+      <!-- Přehled výdajů za zdraví -->
+      ${exp.allTotal > 0 ? `
+      <section>
+        <h2 class="text-xs font-extrabold uppercase tracking-wider text-stone-700 mb-2">💰 Výdaje za zdraví</h2>
+        <div class="bg-white rounded-2xl p-4 border border-yellow-300 shadow-sm space-y-3">
+          <div class="grid grid-cols-2 gap-3">
+            <div class="bg-yellow-50 rounded-xl p-3 border border-yellow-200">
+              <div class="text-[11px] font-semibold text-stone-500">Rok ${exp.year}</div>
+              <div class="text-base font-extrabold text-stone-900 mt-0.5">${exp.yearTotal.toLocaleString('cs-CZ')} Kč</div>
+            </div>
+            <div class="bg-stone-900 rounded-xl p-3">
+              <div class="text-[11px] font-semibold text-yellow-200/80">Celkem vše</div>
+              <div class="text-base font-extrabold text-yellow-300 mt-0.5">${exp.allTotal.toLocaleString('cs-CZ')} Kč</div>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-stone-600 pt-1 border-t border-yellow-100">
+            <div class="flex justify-between"><span>Návštěvy & proc.:</span><span class="font-bold text-stone-900">${exp.eventsAll.toLocaleString('cs-CZ')} Kč</span></div>
+            <div class="flex justify-between"><span>Léky:</span><span class="font-bold text-stone-900">${exp.medsAll.toLocaleString('cs-CZ')} Kč</span></div>
+            <div class="flex justify-between"><span>Očkování:</span><span class="font-bold text-stone-900">${exp.vaccAll.toLocaleString('cs-CZ')} Kč</span></div>
+            <div class="flex justify-between"><span>Dokumenty:</span><span class="font-bold text-stone-900">${exp.docsAll.toLocaleString('cs-CZ')} Kč</span></div>
+          </div>
+        </div>
+      </section>` : ''}`;
   }
 
   function renderProcedureCard(p) {
     const pct = Math.min(100, Math.round((p.completed_sessions / p.total_sessions) * 100));
+    const sessions = getSessions(p);
+    const nextUndone = sessions.find(s => !s.done && s.date);
     return `
       <div class="bg-white rounded-2xl p-3.5 border border-yellow-300 shadow-sm">
-        <div class="flex items-center justify-between gap-2 mb-2">
+        <div class="flex items-start justify-between gap-2 mb-2">
           <div>
             <div class="font-bold text-sm text-stone-900">${esc(p.title)}</div>
-            <div class="text-xs text-stone-500">${p.completed_sessions} z ${p.total_sessions} splněno${p.case_id ? ' • ' + esc(getCaseTitle(p.case_id)) : ''}</div>
+            <div class="text-xs text-stone-500">${p.completed_sessions} z ${p.total_sessions} splněno${p.case_id ? ' • ' + esc(getCaseTitle(p.case_id)) : ''}${fmtPrice(p.price) ? ' • ' + fmtPrice(p.price) : ''}</div>
+            ${nextUndone ? `<div class="text-[11px] font-semibold text-amber-800 mt-0.5">Další: ${fmtDateTime(nextUndone.date)}</div>` : ''}
           </div>
-          ${p.completed_sessions < p.total_sessions ? `<button onclick="incrementProcedure('${p.id}')" class="px-3 py-1.5 rounded-xl bg-stone-900 text-yellow-300 text-xs font-bold active:scale-95">+1 splněno</button>` : `<span class="text-xs font-bold text-emerald-700">✓ Hotovo</span>`}
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button onclick="openEventForm('procedure', '${p.case_id || ''}', '${p.id}')" title="Upravit termíny" class="p-1.5 rounded-lg bg-stone-100 text-xs">✏️</button>
+            ${p.completed_sessions < p.total_sessions ? `<button onclick="incrementProcedure('${p.id}')" class="px-2.5 py-1.5 rounded-xl bg-stone-900 text-yellow-300 text-xs font-bold active:scale-95">+1</button>` : `<span class="text-xs font-bold text-emerald-700">✓</span>`}
+          </div>
         </div>
         <div class="w-full h-2.5 bg-yellow-100 rounded-full overflow-hidden">
           <div class="h-full bg-amber-500 rounded-full transition-all" style="width:${pct}%"></div>
@@ -489,6 +618,7 @@
       ${list.length ? `<div class="space-y-2.5">${list.map(c => {
         const evCount = state.events.filter(e => e.case_id === c.id).length;
         const docCount = state.documents.filter(d => d.case_id === c.id).length;
+        const cost = getCaseTotalCost(c.id);
         return `
           <div onclick="openCaseDetail('${c.id}')" class="bg-white rounded-2xl p-4 border border-yellow-300 shadow-sm active:scale-[0.99] transition cursor-pointer">
             <div class="flex items-start justify-between">
@@ -499,9 +629,10 @@
               <span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full ${c.status==='active'?'bg-amber-100 text-amber-900':'bg-emerald-100 text-emerald-800'}">${c.status==='active'?'Aktivní':'Vyřešeno'}</span>
             </div>
             ${c.notes ? `<p class="text-xs text-stone-600 mt-2 line-clamp-2">${esc(c.notes)}</p>` : ''}
-            <div class="flex gap-3 mt-3 text-[11px] text-stone-500 font-semibold">
+            <div class="flex flex-wrap gap-3 mt-3 text-[11px] text-stone-500 font-semibold">
               <span>📝 ${evCount} záznamů</span>
               <span>📄 ${docCount} dokumentů</span>
+              ${cost > 0 ? `<span class="text-emerald-800">💰 ${fmtPrice(cost)}</span>` : ''}
             </div>
           </div>`;
       }).join('')}</div>` : `<div class="bg-white/80 rounded-2xl p-8 border border-dashed border-yellow-400 text-xs text-stone-500 text-center">V této kategorii zatím nic není.</div>`}`;
@@ -513,16 +644,21 @@
     const docs = state.documents.filter(d => d.case_id === c.id).map(d => ({ kind: 'doc', date: d.doc_date || d.created_at, data: d }));
     const meds = state.meds.filter(m => m.case_id === c.id).map(m => ({ kind: 'med', date: m.start_date || m.created_at, data: m }));
     const timeline = [...events, ...docs, ...meds].sort((a, b) => new Date(b.date) - new Date(a.date));
+    const totalCost = getCaseTotalCost(c.id);
 
     const typeLabels = { appointment: '📅 Návštěva', symptom: '🩺 Příznak', procedure: '💆 Procedura', exam: '🔬 Vyšetření', prevention: '🛡️ Prevence' };
 
     return `
       <div class="bg-white rounded-2xl p-4 border border-yellow-300 shadow-sm space-y-3">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-bold px-2.5 py-1 rounded-full ${c.status==='active'?'bg-amber-100 text-amber-900':'bg-emerald-100 text-emerald-800'}">${c.status==='active'?'Aktivní kauza':'Vyřešená kauza'}</span>
-          <div class="flex gap-2">
-            <button onclick="toggleCaseStatus('${c.id}', '${c.status==='active'?'resolved':'active'}')" class="text-xs font-bold text-stone-900 bg-yellow-200 px-2.5 py-1 rounded-lg">${c.status==='active'?'Označit vyřešené':'Znovu otevřít'}</button>
-            <button onclick="deleteRecord('health_cases', '${c.id}', true)" class="text-xs font-bold text-rose-700 bg-rose-100 px-2.5 py-1 rounded-lg">Smazat</button>
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-bold px-2.5 py-1 rounded-full ${c.status==='active'?'bg-amber-100 text-amber-900':'bg-emerald-100 text-emerald-800'}">${c.status==='active'?'Aktivní kauza':'Vyřešená kauza'}</span>
+            ${totalCost > 0 ? `<span class="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-900">💰 ${fmtPrice(totalCost)}</span>` : ''}
+          </div>
+          <div class="flex gap-1.5">
+            <button onclick="openCaseForm('${c.id}')" class="text-xs font-bold text-stone-800 bg-stone-100 px-2.5 py-1 rounded-lg">✏️ Upravit</button>
+            <button onclick="toggleCaseStatus('${c.id}', '${c.status==='active'?'resolved':'active'}')" class="text-xs font-bold text-stone-900 bg-yellow-200 px-2.5 py-1 rounded-lg">${c.status==='active'?'Vyřešeno':'Otevřít'}</button>
+            <button onclick="deleteRecord('health_cases', '${c.id}', true)" class="text-xs font-bold text-rose-700 bg-rose-100 px-2 py-1 rounded-lg">✕</button>
           </div>
         </div>
         ${c.notes ? `<p class="text-xs text-stone-600">${esc(c.notes)}</p>` : ''}
@@ -538,6 +674,7 @@
         ${timeline.length ? `<div class="space-y-3 border-l-2 border-amber-400 ml-2 pl-4">${timeline.map(item => {
           if (item.kind === 'event') {
             const e = item.data;
+            const sessions = getSessions(e);
             return `
               <div class="bg-white rounded-2xl p-3.5 border border-yellow-300 shadow-sm relative">
                 <span class="w-2.5 h-2.5 rounded-full bg-stone-900 absolute -left-[22px] top-4 ring-4 ring-yellow-100"></span>
@@ -546,15 +683,34 @@
                     <div class="text-[11px] font-bold text-amber-800">${typeLabels[e.event_type] || e.event_type} • ${fmtDateTime(e.event_date)}</div>
                     <div class="font-bold text-sm text-stone-900 mt-0.5">${esc(e.title)}</div>
                   </div>
-                  <button onclick="deleteRecord('health_events', '${e.id}')" class="text-stone-300 hover:text-rose-500 text-xs">✕</button>
+                  <div class="flex items-center gap-1 shrink-0">
+                    <button onclick="openEventForm('${e.event_type}', '${e.case_id || ''}', '${e.id}')" title="Upravit" class="p-1 text-stone-400 hover:text-stone-900 text-xs">✏️</button>
+                    <button onclick="deleteRecord('health_events', '${e.id}')" class="p-1 text-stone-300 hover:text-rose-500 text-xs">✕</button>
+                  </div>
                 </div>
-                ${e.severity ? `<div class="text-xs text-amber-700 font-bold mt-1">Intenzita: ${e.severity}/10</div>` : ''}
+                <div class="flex flex-wrap gap-1.5 mt-1">
+                  ${e.severity ? `<span class="text-xs text-amber-700 font-bold">Intenzita: ${e.severity}/10</span>` : ''}
+                  ${priceBadge(e.price)}
+                </div>
                 ${e.doctor_id ? `<div class="text-xs text-stone-500 mt-0.5">👨‍⚕️ ${esc(getDoctorName(e.doctor_id))}</div>` : ''}
                 ${e.notes ? `<p class="text-xs text-stone-600 mt-1.5 whitespace-pre-line">${esc(e.notes)}</p>` : ''}
-                ${e.event_type === 'procedure' && e.total_sessions ? `
-                  <div class="mt-2.5 pt-2.5 border-t border-yellow-100 flex items-center justify-between gap-2">
-                    <span class="text-xs font-bold text-stone-700">Postup: ${e.completed_sessions}/${e.total_sessions}</span>
-                    ${e.completed_sessions < e.total_sessions ? `<button onclick="incrementProcedure('${e.id}')" class="px-2.5 py-1 rounded-lg bg-stone-900 text-yellow-300 text-xs font-bold">+1 splněno</button>` : `<span class="text-xs text-emerald-700 font-bold">✓ Hotovo</span>`}
+                ${e.event_type === 'procedure' && (e.total_sessions || sessions.length) ? `
+                  <div class="mt-2.5 pt-2.5 border-t border-yellow-100 space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-xs font-bold text-stone-700">Postup: ${e.completed_sessions}/${e.total_sessions || sessions.length}</span>
+                      ${e.completed_sessions < (e.total_sessions || sessions.length) ? `<button onclick="incrementProcedure('${e.id}')" class="px-2.5 py-1 rounded-lg bg-stone-900 text-yellow-300 text-xs font-bold">+1 splněno</button>` : `<span class="text-xs text-emerald-700 font-bold">✓ Hotovo</span>`}
+                    </div>
+                    ${sessions.length ? `
+                      <div class="space-y-1 pt-1">
+                        ${sessions.map((s, idx) => `
+                          <label class="flex items-center justify-between text-xs px-2 py-1 rounded-lg ${s.done ? 'bg-emerald-50 text-stone-400 line-through' : 'bg-yellow-50 text-stone-800'} cursor-pointer">
+                            <span class="flex items-center gap-2">
+                              <input type="checkbox" ${s.done ? 'checked' : ''} onchange="toggleProcedureSession('${e.id}', ${idx})" class="accent-stone-900" />
+                              <span>#${idx + 1} • ${fmtDateTime(s.date)}</span>
+                            </span>
+                            ${s.done ? '<span class="no-underline text-emerald-700 font-bold">✓</span>' : ''}
+                          </label>`).join('')}
+                      </div>` : ''}
                   </div>` : ''}
                 ${e.event_type === 'appointment' ? `<button onclick="downloadICS('${e.id}')" class="mt-2 text-[11px] font-bold text-amber-800 underline">📅 Přidat do kalendáře (.ics)</button>` : ''}
               </div>`;
@@ -564,19 +720,29 @@
             return `
               <div class="bg-white rounded-2xl p-3.5 border border-yellow-300 shadow-sm relative flex items-center justify-between gap-2">
                 <span class="w-2.5 h-2.5 rounded-full bg-amber-500 absolute -left-[22px] top-4 ring-4 ring-yellow-100"></span>
-                <div onclick="openDocumentViewer('${d.id}')" class="cursor-pointer flex-1">
+                <div onclick="openDocumentViewer('${d.id}')" class="cursor-pointer flex-1 min-w-0">
                   <div class="text-[11px] font-bold text-amber-700">📄 Dokument • ${fmtDate(d.doc_date)}</div>
-                  <div class="font-bold text-sm text-stone-900 mt-0.5">${esc(d.title)}</div>
-                  ${d.notes ? `<div class="text-xs text-stone-500">${esc(d.notes)}</div>` : ''}
+                  <div class="font-bold text-sm text-stone-900 mt-0.5 truncate">${esc(d.title)}</div>
+                  <div class="mt-1">${priceBadge(d.price)}</div>
+                  ${d.notes ? `<div class="text-xs text-stone-500 mt-0.5">${esc(d.notes)}</div>` : ''}
                 </div>
-                <button onclick="openDocumentViewer('${d.id}')" class="px-2.5 py-1.5 rounded-lg bg-stone-900 text-yellow-300 text-xs font-bold">Otevřít</button>
+                <div class="flex items-center gap-1 shrink-0">
+                  <button onclick="openDocForm('${d.case_id || ''}', '${d.id}')" title="Upravit" class="p-1.5 rounded-lg bg-stone-100 text-xs">✏️</button>
+                  <button onclick="openDocumentViewer('${d.id}')" class="px-2.5 py-1.5 rounded-lg bg-stone-900 text-yellow-300 text-xs font-bold">Otevřít</button>
+                </div>
               </div>`;
           }
           const m = item.data;
           return `
             <div class="bg-white rounded-2xl p-3.5 border border-yellow-300 shadow-sm relative">
               <span class="w-2.5 h-2.5 rounded-full bg-emerald-600 absolute -left-[22px] top-4 ring-4 ring-yellow-100"></span>
-              <div class="text-[11px] font-bold text-emerald-700">💊 Lék • od ${fmtDate(m.start_date)}</div>
+              <div class="flex items-center justify-between gap-2">
+                <div class="text-[11px] font-bold text-emerald-700">💊 Lék • od ${fmtDate(m.start_date)}</div>
+                <div class="flex items-center gap-1.5">
+                  ${priceBadge(m.price)}
+                  <button onclick="openMedForm('${m.id}')" title="Upravit" class="p-1 text-stone-400 hover:text-stone-900 text-xs">✏️</button>
+                </div>
+              </div>
               <div class="font-bold text-sm text-stone-900 mt-0.5">${esc(m.name)} ${m.dosage ? `(${esc(m.dosage)})` : ''}</div>
               <div class="text-xs text-stone-500">${esc(m.frequency || '')} ${m.notes ? '• ' + esc(m.notes) : ''}</div>
             </div>`;
@@ -598,10 +764,12 @@
               <div>
                 <div class="font-bold text-sm text-stone-900">${esc(m.name)} ${m.dosage ? `<span class="text-stone-500 font-normal">(${esc(m.dosage)})</span>` : ''}</div>
                 <div class="text-xs text-stone-500 mt-0.5">${esc(m.frequency || 'Bez dávkování')} • od ${fmtDate(m.start_date)}${m.end_date ? ' do ' + fmtDate(m.end_date) : ''}</div>
+                <div class="mt-1">${priceBadge(m.price)}</div>
                 ${m.notes ? `<div class="text-xs text-stone-600 mt-1">${esc(m.notes)}</div>` : ''}
               </div>
-              <div class="flex items-center gap-1.5 shrink-0">
+              <div class="flex items-center gap-1 shrink-0">
                 <button onclick="toggleMedActive('${m.id}', ${!m.is_active})" class="text-[11px] font-bold px-2 py-1 rounded-lg ${m.is_active?'bg-emerald-100 text-emerald-800':'bg-stone-100 text-stone-500'}">${m.is_active?'Aktivní':'Ukončeno'}</button>
+                <button onclick="openMedForm('${m.id}')" title="Upravit" class="p-1 text-stone-400 hover:text-stone-900 text-xs">✏️</button>
                 <button onclick="deleteRecord('health_medications', '${m.id}')" class="text-stone-300 hover:text-rose-500 px-1">✕</button>
               </div>
             </div>
@@ -624,9 +792,12 @@
                   <div class="font-bold text-sm text-stone-900">💉 ${esc(v.vaccine_name)}</div>
                   ${v.disease ? `<div class="text-xs text-stone-500">${esc(v.disease)}</div>` : ''}
                   <div class="text-xs text-stone-500 mt-1">Aplikováno: ${fmtDate(v.date_administered)}${v.batch_no ? ' • šarže: ' + esc(v.batch_no) : ''}</div>
-                  <div class="mt-1.5">${statusHtml}</div>
+                  <div class="flex flex-wrap items-center gap-2 mt-1.5">${statusHtml} ${priceBadge(v.price)}</div>
                 </div>
-                <button onclick="deleteRecord('health_vaccinations', '${v.id}')" class="text-stone-300 hover:text-rose-500">✕</button>
+                <div class="flex items-center gap-1 shrink-0">
+                  <button onclick="openVaccForm('${v.id}')" title="Upravit" class="p-1 text-stone-400 hover:text-stone-900 text-xs">✏️</button>
+                  <button onclick="deleteRecord('health_vaccinations', '${v.id}')" class="p-1 text-stone-300 hover:text-rose-500">✕</button>
+                </div>
               </div>
             </div>`;
         }).join('')}</div>` : `<div class="bg-white/80 rounded-2xl p-8 border border-dashed border-yellow-400 text-xs text-stone-500 text-center">Zatím žádné záznamy o očkování</div>`}`;
@@ -642,7 +813,10 @@
                 ${d.address ? `<div class="text-xs text-stone-500 mt-1">📍 ${esc(d.address)}</div>` : ''}
                 ${d.notes ? `<div class="text-xs text-stone-500 mt-1">${esc(d.notes)}</div>` : ''}
               </div>
-              <button onclick="deleteRecord('health_doctors', '${d.id}')" class="text-stone-300 hover:text-rose-500">✕</button>
+              <div class="flex items-center gap-1 shrink-0">
+                <button onclick="openDoctorForm('${d.id}')" title="Upravit" class="p-1 text-stone-400 hover:text-stone-900 text-xs">✏️</button>
+                <button onclick="deleteRecord('health_doctors', '${d.id}')" class="p-1 text-stone-300 hover:text-rose-500">✕</button>
+              </div>
             </div>
             <div class="flex gap-2 mt-3">
               ${d.phone ? `<a href="tel:${esc(d.phone)}" class="px-3 py-1.5 rounded-xl bg-yellow-300 text-stone-900 text-xs font-bold">📞 ${esc(d.phone)}</a>` : ''}
@@ -684,15 +858,18 @@
         const isPdf = d.file_path.toLowerCase().endsWith('.pdf');
         const cTitle = getCaseTitle(d.case_id);
         return `
-          <div class="bg-white rounded-2xl p-3.5 border border-yellow-300 shadow-sm flex items-center justify-between gap-3">
+          <div class="bg-white rounded-2xl p-3.5 border border-yellow-300 shadow-sm flex items-center justify-between gap-2">
             <div onclick="openDocumentViewer('${d.id}')" class="flex items-center gap-3 flex-1 cursor-pointer min-w-0">
               <div class="w-11 h-11 rounded-xl bg-yellow-100 border border-yellow-200 flex items-center justify-center text-xl shrink-0">${isPdf ? '📑' : '🖼️'}</div>
               <div class="min-w-0">
                 <div class="font-bold text-sm text-stone-900 truncate">${esc(d.title)}</div>
-                <div class="text-xs text-stone-500">${fmtDate(d.doc_date)}${cTitle ? ' • 🏷️ ' + esc(cTitle) : ''}</div>
+                <div class="text-xs text-stone-500">${fmtDate(d.doc_date)}${cTitle ? ' • 🏷️ ' + esc(cTitle) : ''}${fmtPrice(d.price) ? ' • 💰 ' + fmtPrice(d.price) : ''}</div>
               </div>
             </div>
-            <button onclick="deleteDocument('${d.id}', '${esc(d.file_path)}')" class="p-2 text-stone-300 hover:text-rose-500">✕</button>
+            <div class="flex items-center gap-1 shrink-0">
+              <button onclick="openDocForm('${d.case_id || ''}', '${d.id}')" title="Upravit" class="p-1.5 text-stone-400 hover:text-stone-900 text-xs">✏️</button>
+              <button onclick="deleteDocument('${d.id}', '${esc(d.file_path)}')" class="p-1.5 text-stone-300 hover:text-rose-500">✕</button>
+            </div>
           </div>`;
       }).join('')}</div>` : `<div class="bg-white/80 rounded-2xl p-8 border border-dashed border-yellow-400 text-xs text-stone-500 text-center">Žádné dokumenty</div>`}`;
   }
@@ -770,36 +947,40 @@
     await loadAllData(); closeModal(); render(); showToast('ID karta uložena');
   }
 
-  // --- Nová kauza ---
-  function openCaseForm() {
+  // --- Kauza (nová / úprava) ---
+  function openCaseForm(editId = '') {
+    const c = editId ? state.cases.find(x => x.id === editId) : null;
     openModal(`
-      <h3 class="text-base font-bold text-stone-900 mb-3">🩹 Nová zdravotní kauza</h3>
-      <form onsubmit="saveCase(event)" class="space-y-3">
+      <h3 class="text-base font-bold text-stone-900 mb-3">${c ? '✏️ Upravit kauzu' : '🩹 Nová zdravotní kauza'}</h3>
+      <form onsubmit="saveCase(event, '${editId}')" class="space-y-3">
         <div><label class="text-xs font-semibold text-stone-600">Název problému *</label>
-          <input name="title" required placeholder="např. Bolest pravého kolene" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+          <input name="title" required value="${esc(c?.title)}" placeholder="např. Bolest pravého kolene" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
         <div class="grid grid-cols-2 gap-3">
           <div><label class="text-xs font-semibold text-stone-600">Část těla / oblast</label>
-            <input name="body_part" placeholder="Koleno, záda..." class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+            <input name="body_part" value="${esc(c?.body_part)}" placeholder="Koleno, záda..." class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
           <div><label class="text-xs font-semibold text-stone-600">Začátek potíží</label>
-            <input type="date" name="start_date" value="${todayISO()}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+            <input type="date" name="start_date" value="${c?.start_date || todayISO()}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
         </div>
         <div><label class="text-xs font-semibold text-stone-600">Poznámka</label>
-          <textarea name="notes" rows="2" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm"></textarea></div>
-        <button type="submit" class="w-full py-2.5 rounded-xl bg-stone-900 text-yellow-300 font-bold text-sm">Vytvořit kauzu</button>
+          <textarea name="notes" rows="2" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm">${esc(c?.notes)}</textarea></div>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-stone-900 text-yellow-300 font-bold text-sm">${c ? 'Uložit změny' : 'Vytvořit kauzu'}</button>
       </form>`);
   }
 
-  async function saveCase(e) {
+  async function saveCase(e, editId = '') {
     e.preventDefault();
     const f = new FormData(e.target);
-    const { error } = await sb.from('health_cases').insert({
+    const payload = {
       title: f.get('title'),
       body_part: f.get('body_part') || null,
       start_date: f.get('start_date') || todayISO(),
       notes: f.get('notes') || null
-    });
-    if (error) return showToast('Chyba: ' + error.message);
-    await loadAllData(); closeModal(); render(); showToast('Kauza vytvořena');
+    };
+    const res = editId
+      ? await sb.from('health_cases').update(payload).eq('id', editId)
+      : await sb.from('health_cases').insert(payload);
+    if (res.error) return showToast('Chyba: ' + res.error.message);
+    await loadAllData(); closeModal(); render(); showToast(editId ? 'Kauza upravena' : 'Kauza vytvořena');
   }
 
   async function toggleCaseStatus(id, status) {
@@ -808,121 +989,237 @@
     await loadAllData(); render(); showToast('Stav aktualizován');
   }
 
-  // --- Událost ---
-  function openEventForm(type = 'symptom', presetCaseId = '') {
-    const titles = { symptom: '🩺 Nový příznak / zápis', appointment: '📅 Naplánovat návštěvu', procedure: '💆 Nová série procedur', prevention: '🛡️ Preventivní prohlídka' };
+  // --- Událost & Série procedur (nová / úprava) ---
+  function renderProcSessionRow(dateVal = '', done = false) {
+    return `
+      <div class="proc-session-row flex items-center gap-2 bg-yellow-50 p-2 rounded-xl border border-yellow-200">
+        <input type="checkbox" class="proc-done accent-stone-900 w-4 h-4 shrink-0" ${done ? 'checked' : ''} title="Splněno" />
+        <input type="datetime-local" class="proc-date flex-1 px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs" value="${dateVal}" />
+        <button type="button" onclick="this.closest('.proc-session-row').remove()" class="p-1 text-stone-400 hover:text-rose-600 text-xs font-bold">✕</button>
+      </div>`;
+  }
+
+  function addProcSessionRow() {
+    const list = document.getElementById('proc-sessions-list');
+    if (!list) return;
+    const inputs = list.querySelectorAll('.proc-date');
+    let nextVal = nowLocalISO();
+    if (inputs.length > 0) {
+      const lastVal = inputs[inputs.length - 1].value;
+      if (lastVal) {
+        const d = new Date(lastVal);
+        d.setDate(d.getDate() + 7);
+        nextVal = toLocalInput(d.toISOString());
+      }
+    }
+    list.insertAdjacentHTML('beforeend', renderProcSessionRow(nextVal, false));
+  }
+
+  function toggleEventTypeFields(val) {
+    const isProc = val === 'procedure';
+    document.getElementById('field-severity-wrap')?.classList.toggle('hidden', isProc);
+    document.getElementById('field-proc-wrap')?.classList.toggle('hidden', !isProc);
+  }
+
+  function openEventForm(type = 'symptom', presetCaseId = '', editId = '') {
+    const ev = editId ? state.events.find(x => x.id === editId) : null;
+    const effType = ev ? ev.event_type : type;
+    const isProc = effType === 'procedure';
+    const titles = { symptom: '🩺 Příznak / zápis', appointment: '📅 Návštěva / termín', procedure: '💆 Série procedur', exam: '🔬 Vyšetření', prevention: '🛡️ Prevence' };
+    const existingSessions = ev ? getSessions(ev) : [];
+
     openModal(`
-      <h3 class="text-base font-bold text-stone-900 mb-3">${titles[type] || 'Nový záznam'}</h3>
-      <form onsubmit="saveEvent(event)" class="space-y-3">
+      <h3 class="text-base font-bold text-stone-900 mb-3">${ev ? '✏️ Upravit záznam' : (titles[effType] || 'Nový záznam')}</h3>
+      <form onsubmit="saveEvent(event, '${editId}')" class="space-y-3">
         <div><label class="text-xs font-semibold text-stone-600">Typ záznamu</label>
-          <select name="event_type" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
-            <option value="symptom" ${type==='symptom'?'selected':''}>Příznak / zápis stavu</option>
-            <option value="appointment" ${type==='appointment'?'selected':''}>Návštěva lékaře / termín</option>
-            <option value="procedure" ${type==='procedure'?'selected':''}>Série procedur (rehabilitace)</option>
-            <option value="exam" ${type==='exam'?'selected':''}>Vyšetření / odběr</option>
-            <option value="prevention" ${type==='prevention'?'selected':''}>Preventivní prohlídka</option>
+          <select name="event_type" onchange="toggleEventTypeFields(this.value)" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
+            <option value="symptom" ${effType==='symptom'?'selected':''}>Příznak / zápis stavu</option>
+            <option value="appointment" ${effType==='appointment'?'selected':''}>Návštěva lékaře / termín</option>
+            <option value="procedure" ${effType==='procedure'?'selected':''}>Série procedur (rehabilitace)</option>
+            <option value="exam" ${effType==='exam'?'selected':''}>Vyšetření / odběr</option>
+            <option value="prevention" ${effType==='prevention'?'selected':''}>Preventivní prohlídka</option>
           </select></div>
         <div><label class="text-xs font-semibold text-stone-600">Název *</label>
-          <input name="title" required placeholder="${type==='procedure'?'např. Fyzioterapie':'např. Kontrola ortopedie'}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+          <input name="title" required value="${esc(ev?.title)}" placeholder="${isProc?'např. Fyzioterapie':'např. Kontrola ortopedie'}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
         <div class="grid grid-cols-2 gap-3">
           <div><label class="text-xs font-semibold text-stone-600">Datum a čas</label>
-            <input type="datetime-local" name="event_date" value="${nowLocalISO()}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
-          ${type === 'procedure'
-            ? `<div><label class="text-xs font-semibold text-stone-600">Počet procedur</label><input type="number" min="1" name="total_sessions" value="10" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>`
-            : `<div><label class="text-xs font-semibold text-stone-600">Bolest / intenzita (1–10)</label><input type="number" min="1" max="10" name="severity" placeholder="volitelné" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>`}
+            <input type="datetime-local" name="event_date" value="${ev ? toLocalInput(ev.event_date) : nowLocalISO()}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+          <div><label class="text-xs font-semibold text-stone-600">Cena (Kč)</label>
+            <input type="number" step="any" min="0" name="price" value="${ev?.price ?? ''}" placeholder="volitelné" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
         </div>
+
+        <div id="field-severity-wrap" class="${isProc ? 'hidden' : ''}">
+          <label class="text-xs font-semibold text-stone-600">Bolest / intenzita (1–10)</label>
+          <input type="number" min="1" max="10" name="severity" value="${ev?.severity ?? ''}" placeholder="volitelné" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" />
+        </div>
+
+        <div id="field-proc-wrap" class="${isProc ? '' : 'hidden'} space-y-2.5 bg-yellow-50/70 p-3 rounded-2xl border border-yellow-200">
+          <div class="grid grid-cols-2 gap-3">
+            <div><label class="text-xs font-semibold text-stone-600">Počet procedur celkem</label>
+              <input type="number" min="1" name="total_sessions" value="${ev?.total_sessions ?? 10}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 bg-white text-sm" /></div>
+            <div><label class="text-xs font-semibold text-stone-600">Splněno</label>
+              <input type="number" min="0" name="completed_sessions" value="${ev?.completed_sessions ?? 0}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 bg-white text-sm" /></div>
+          </div>
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-xs font-bold text-stone-700">Objednané termíny (ukážou se na Přehledu)</label>
+            </div>
+            <div id="proc-sessions-list" class="space-y-1.5">
+              ${existingSessions.map(s => renderProcSessionRow(toLocalInput(s.date), !!s.done)).join('')}
+            </div>
+            <button type="button" onclick="addProcSessionRow()" class="mt-2 w-full py-2 rounded-xl bg-yellow-200 hover:bg-yellow-300 text-stone-900 text-xs font-bold">+ Přidat termín (+7 dní)</button>
+          </div>
+        </div>
+
         <div><label class="text-xs font-semibold text-stone-600">Přiřadit ke kauze</label>
-          <select name="case_id" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">${caseOptionsHtml(presetCaseId || state.activeCaseId || '')}</select></div>
+          <select name="case_id" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">${caseOptionsHtml(ev ? (ev.case_id || '') : (presetCaseId || state.activeCaseId || ''))}</select></div>
         <div><label class="text-xs font-semibold text-stone-600">Lékař</label>
-          <select name="doctor_id" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">${doctorOptionsHtml()}</select></div>
+          <select name="doctor_id" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">${doctorOptionsHtml(ev?.doctor_id || '')}</select></div>
         <div><label class="text-xs font-semibold text-stone-600">Poznámka</label>
-          <textarea name="notes" rows="2" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm"></textarea></div>
-        <button type="submit" class="w-full py-2.5 rounded-xl bg-stone-900 text-yellow-300 font-bold text-sm">Uložit záznam</button>
+          <textarea name="notes" rows="2" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm">${esc(ev?.notes)}</textarea></div>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-stone-900 text-yellow-300 font-bold text-sm">${ev ? 'Uložit změny' : 'Uložit záznam'}</button>
       </form>`);
   }
 
-  async function saveEvent(e) {
+  async function saveEvent(e, editId = '') {
     e.preventDefault();
     const f = new FormData(e.target);
-    const total = f.get('total_sessions') ? parseInt(f.get('total_sessions'), 10) : null;
-    const sev = f.get('severity') ? parseInt(f.get('severity'), 10) : null;
-    const { error } = await sb.from('health_events').insert({
-      event_type: f.get('event_type'),
+    const evType = f.get('event_type');
+    let total = null, completed = 0, sessions = [];
+
+    if (evType === 'procedure') {
+      total = f.get('total_sessions') ? parseInt(f.get('total_sessions'), 10) : null;
+      completed = f.get('completed_sessions') ? parseInt(f.get('completed_sessions'), 10) : 0;
+      const rows = document.querySelectorAll('#proc-sessions-list .proc-session-row');
+      rows.forEach(row => {
+        const dt = row.querySelector('.proc-date')?.value;
+        const done = !!row.querySelector('.proc-done')?.checked;
+        if (dt) sessions.push({ date: new Date(dt).toISOString(), done });
+      });
+      sessions.sort((a, b) => new Date(a.date) - new Date(b.date));
+      if (sessions.length > 0) {
+        completed = sessions.filter(s => s.done).length;
+        if (!total || total < sessions.length) total = sessions.length;
+      }
+    }
+
+    const sev = (evType !== 'procedure' && f.get('severity')) ? parseInt(f.get('severity'), 10) : null;
+    const payload = {
+      event_type: evType,
       title: f.get('title'),
       event_date: new Date(f.get('event_date')).toISOString(),
       case_id: f.get('case_id') || null,
       doctor_id: f.get('doctor_id') || null,
       severity: sev,
       total_sessions: total,
-      completed_sessions: 0,
+      completed_sessions: completed,
+      sessions: sessions,
+      price: parsePrice(f.get('price')),
       notes: f.get('notes') || null
-    });
+    };
+
+    const res = editId
+      ? await sb.from('health_events').update(payload).eq('id', editId)
+      : await sb.from('health_events').insert(payload);
+    if (res.error) return showToast('Chyba: ' + res.error.message);
+    await loadAllData(); closeModal(); render(); showToast(editId ? 'Záznam upraven' : 'Záznam uložen');
+  }
+
+  async function toggleProcedureSession(eventId, sessionIdx) {
+    const ev = state.events.find(x => x.id === eventId);
+    if (!ev) return;
+    const sessions = getSessions(ev).map(s => ({ ...s }));
+    if (!sessions[sessionIdx]) return;
+    sessions[sessionIdx].done = !sessions[sessionIdx].done;
+    const completed = sessions.filter(s => s.done).length;
+    const { error } = await sb.from('health_events').update({ sessions, completed_sessions: completed }).eq('id', eventId);
     if (error) return showToast('Chyba: ' + error.message);
-    await loadAllData(); closeModal(); render(); showToast('Záznam uložen');
+    await loadAllData(); render(); showToast(`Splněno ${completed}/${ev.total_sessions || sessions.length}`);
   }
 
   async function incrementProcedure(id) {
     const ev = state.events.find(x => x.id === id);
     if (!ev) return;
-    const next = Math.min(ev.total_sessions || 999, (ev.completed_sessions || 0) + 1);
-    const { error } = await sb.from('health_events').update({ completed_sessions: next }).eq('id', id);
+    const sessions = getSessions(ev).map(s => ({ ...s }));
+    let completed = ev.completed_sessions || 0;
+    const firstUndoneIdx = sessions.findIndex(s => !s.done);
+    if (firstUndoneIdx !== -1) {
+      sessions[firstUndoneIdx].done = true;
+      completed = sessions.filter(s => s.done).length;
+    } else {
+      completed = Math.min(ev.total_sessions || 999, completed + 1);
+    }
+    const { error } = await sb.from('health_events').update({ sessions, completed_sessions: completed }).eq('id', id);
     if (error) return showToast('Chyba: ' + error.message);
-    await loadAllData(); render(); showToast(`Splněno ${next}/${ev.total_sessions}`);
+    await loadAllData(); render(); showToast(`Splněno ${completed}/${ev.total_sessions}`);
   }
 
-  // --- Dokument / Fotka zprávy ---
-  function openDocForm(presetCaseId = '') {
+  // --- Dokument / Fotka zprávy (nový / úprava) ---
+  function openDocForm(presetCaseId = '', editId = '') {
+    const d = editId ? state.documents.find(x => x.id === editId) : null;
     openModal(`
-      <h3 class="text-base font-bold text-stone-900 mb-3">📷 Nahrát zprávu nebo fotku</h3>
-      <form onsubmit="saveDoc(event)" class="space-y-3">
-        <div><label class="text-xs font-semibold text-stone-600">Soubor (foto nebo PDF) *</label>
-          <input type="file" name="file" required accept="image/*,application/pdf" class="w-full mt-1 text-xs file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:bg-yellow-300 file:text-stone-900 file:font-bold" /></div>
+      <h3 class="text-base font-bold text-stone-900 mb-3">${d ? '✏️ Upravit dokument' : '📷 Nahrát zprávu nebo fotku'}</h3>
+      <form onsubmit="saveDoc(event, '${editId}')" class="space-y-3">
+        ${!d ? `<div><label class="text-xs font-semibold text-stone-600">Soubor (foto nebo PDF) *</label>
+          <input type="file" name="file" required accept="image/*,application/pdf" class="w-full mt-1 text-xs file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:bg-yellow-300 file:text-stone-900 file:font-bold" /></div>` : ''}
         <div><label class="text-xs font-semibold text-stone-600">Název dokumentu *</label>
-          <input name="title" required placeholder="např. Zpráva ortopedie / Krevní obraz" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+          <input name="title" required value="${esc(d?.title)}" placeholder="např. Zpráva ortopedie / Krevní obraz" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
         <div class="grid grid-cols-2 gap-3">
           <div><label class="text-xs font-semibold text-stone-600">Typ</label>
             <select name="doc_type" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
-              <option value="report">Lékařská zpráva</option>
-              <option value="blood">Krev / laboratoř</option>
-              <option value="imaging">RTG / MRI / Sono</option>
-              <option value="photo">Fotka (otok, vyrážka)</option>
-              <option value="other">Jiné</option>
+              <option value="report" ${d?.doc_type==='report'?'selected':''}>Lékařská zpráva</option>
+              <option value="blood" ${d?.doc_type==='blood'?'selected':''}>Krev / laboratoř</option>
+              <option value="imaging" ${d?.doc_type==='imaging'?'selected':''}>RTG / MRI / Sono</option>
+              <option value="photo" ${d?.doc_type==='photo'?'selected':''}>Fotka (otok, vyrážka)</option>
+              <option value="other" ${d?.doc_type==='other'?'selected':''}>Jiné</option>
             </select></div>
           <div><label class="text-xs font-semibold text-stone-600">Datum</label>
-            <input type="date" name="doc_date" value="${todayISO()}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+            <input type="date" name="doc_date" value="${d?.doc_date || todayISO()}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
         </div>
-        <div><label class="text-xs font-semibold text-stone-600">Přiřadit ke kauze</label>
-          <select name="case_id" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">${caseOptionsHtml(presetCaseId || state.activeCaseId || '')}</select></div>
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="text-xs font-semibold text-stone-600">Cena (Kč)</label>
+            <input type="number" step="any" min="0" name="price" value="${d?.price ?? ''}" placeholder="volitelné" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+          <div><label class="text-xs font-semibold text-stone-600">Přiřadit ke kauze</label>
+            <select name="case_id" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">${caseOptionsHtml(d ? (d.case_id || '') : (presetCaseId || state.activeCaseId || ''))}</select></div>
+        </div>
         <div><label class="text-xs font-semibold text-stone-600">Poznámka</label>
-          <input name="notes" placeholder="Klíčová slova pro vyhledávání..." class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
-        <button type="submit" id="upload-btn" class="w-full py-2.5 rounded-xl bg-stone-900 text-yellow-300 font-bold text-sm">Nahrát dokument</button>
+          <input name="notes" value="${esc(d?.notes)}" placeholder="Klíčová slova pro vyhledávání..." class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        <button type="submit" id="upload-btn" class="w-full py-2.5 rounded-xl bg-stone-900 text-yellow-300 font-bold text-sm">${d ? 'Uložit změny' : 'Nahrát dokument'}</button>
       </form>`);
   }
 
-  async function saveDoc(e) {
+  async function saveDoc(e, editId = '') {
     e.preventDefault();
     const btn = document.getElementById('upload-btn');
-    btn.disabled = true; btn.textContent = 'Nahrávám...';
+    btn.disabled = true; btn.textContent = editId ? 'Ukládám...' : 'Nahrávám...';
     try {
       const f = new FormData(e.target);
-      const rawFile = f.get('file');
-      const { blob, ext, mime } = await prepareFileForUpload(rawFile);
-      const path = `${state.user.id}/${Date.now()}.${ext}`;
-      const up = await sb.storage.from('health-docs').upload(path, blob, { contentType: mime });
-      if (up.error) throw up.error;
-
-      const { error } = await sb.from('health_documents').insert({
+      const payload = {
         title: f.get('title'),
         doc_type: f.get('doc_type'),
         doc_date: f.get('doc_date') || todayISO(),
         case_id: f.get('case_id') || null,
-        notes: f.get('notes') || null,
-        file_path: path
-      });
-      if (error) throw error;
-      await loadAllData(); closeModal(); render(); showToast('Dokument nahrán');
+        price: parsePrice(f.get('price')),
+        notes: f.get('notes') || null
+      };
+
+      if (editId) {
+        const { error } = await sb.from('health_documents').update(payload).eq('id', editId);
+        if (error) throw error;
+      } else {
+        const rawFile = f.get('file');
+        const { blob, ext, mime } = await prepareFileForUpload(rawFile);
+        const path = `${state.user.id}/${Date.now()}.${ext}`;
+        const up = await sb.storage.from('health-docs').upload(path, blob, { contentType: mime });
+        if (up.error) throw up.error;
+        payload.file_path = path;
+        const { error } = await sb.from('health_documents').insert(payload);
+        if (error) throw error;
+      }
+
+      await loadAllData(); closeModal(); render(); showToast(editId ? 'Dokument upraven' : 'Dokument nahrán');
     } catch (err) {
-      btn.disabled = false; btn.textContent = 'Nahrát dokument';
+      btn.disabled = false; btn.textContent = editId ? 'Uložit změny' : 'Nahrát dokument';
       showToast('Chyba: ' + err.message);
     }
   }
@@ -942,7 +1239,8 @@
           <a href="${data.signedUrl}" target="_blank" class="text-xs font-bold text-amber-800 underline shrink-0">Plná velikost ↗</a>
         </div>
         <img src="${data.signedUrl}" alt="${esc(doc.title)}" class="w-full rounded-2xl border border-yellow-300" />
-        ${doc.notes ? `<p class="text-xs text-stone-600 mt-3">${esc(doc.notes)}</p>` : ''}`);
+        <div class="mt-2">${priceBadge(doc.price)}</div>
+        ${doc.notes ? `<p class="text-xs text-stone-600 mt-2">${esc(doc.notes)}</p>` : ''}`);
     }
   }
 
@@ -953,48 +1251,57 @@
     await loadAllData(); render(); showToast('Dokument smazán');
   }
 
-  // --- Léky ---
-  function openMedForm() {
+  // --- Léky (nový / úprava) ---
+  function openMedForm(editId = '') {
+    const m = editId ? state.meds.find(x => x.id === editId) : null;
     openModal(`
-      <h3 class="text-base font-bold text-stone-900 mb-3">💊 Přidat lék / doplněk</h3>
-      <form onsubmit="saveMed(event)" class="space-y-3">
+      <h3 class="text-base font-bold text-stone-900 mb-3">${m ? '✏️ Upravit lék' : '💊 Přidat lék / doplněk'}</h3>
+      <form onsubmit="saveMed(event, '${editId}')" class="space-y-3">
         <div><label class="text-xs font-semibold text-stone-600">Název léku *</label>
-          <input name="name" required placeholder="např. Ibalgin 400" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+          <input name="name" required value="${esc(m?.name)}" placeholder="např. Ibalgin 400" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
         <div class="grid grid-cols-2 gap-3">
           <div><label class="text-xs font-semibold text-stone-600">Síla / dávka</label>
-            <input name="dosage" placeholder="400 mg" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+            <input name="dosage" value="${esc(m?.dosage)}" placeholder="400 mg" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
           <div><label class="text-xs font-semibold text-stone-600">Dávkování</label>
-            <input name="frequency" placeholder="1-0-1" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+            <input name="frequency" value="${esc(m?.frequency)}" placeholder="1-0-1" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div><label class="text-xs font-semibold text-stone-600">Od</label>
-            <input type="date" name="start_date" value="${todayISO()}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+            <input type="date" name="start_date" value="${m?.start_date || todayISO()}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
           <div><label class="text-xs font-semibold text-stone-600">Do (volitelné)</label>
-            <input type="date" name="end_date" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+            <input type="date" name="end_date" value="${m?.end_date || ''}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
         </div>
-        <div><label class="text-xs font-semibold text-stone-600">Přiřadit ke kauze</label>
-          <select name="case_id" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">${caseOptionsHtml(state.activeCaseId || '')}</select></div>
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="text-xs font-semibold text-stone-600">Cena / doplatek (Kč)</label>
+            <input type="number" step="any" min="0" name="price" value="${m?.price ?? ''}" placeholder="volitelné" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+          <div><label class="text-xs font-semibold text-stone-600">Přiřadit ke kauze</label>
+            <select name="case_id" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">${caseOptionsHtml(m ? (m.case_id || '') : (state.activeCaseId || ''))}</select></div>
+        </div>
         <div><label class="text-xs font-semibold text-stone-600">Poznámka</label>
-          <input name="notes" placeholder="Po jídle, reakce..." class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
-        <button type="submit" class="w-full py-2.5 rounded-xl bg-stone-900 text-yellow-300 font-bold text-sm">Uložit lék</button>
+          <input name="notes" value="${esc(m?.notes)}" placeholder="Po jídle, reakce..." class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-stone-900 text-yellow-300 font-bold text-sm">${m ? 'Uložit změny' : 'Uložit lék'}</button>
       </form>`);
   }
 
-  async function saveMed(e) {
+  async function saveMed(e, editId = '') {
     e.preventDefault();
     const f = new FormData(e.target);
-    const { error } = await sb.from('health_medications').insert({
+    const payload = {
       name: f.get('name'),
       dosage: f.get('dosage') || null,
       frequency: f.get('frequency') || null,
       start_date: f.get('start_date') || todayISO(),
       end_date: f.get('end_date') || null,
       case_id: f.get('case_id') || null,
-      notes: f.get('notes') || null,
-      is_active: true
-    });
-    if (error) return showToast('Chyba: ' + error.message);
-    await loadAllData(); closeModal(); render(); showToast('Lék přidán');
+      price: parsePrice(f.get('price')),
+      notes: f.get('notes') || null
+    };
+    if (!editId) payload.is_active = true;
+    const res = editId
+      ? await sb.from('health_medications').update(payload).eq('id', editId)
+      : await sb.from('health_medications').insert(payload);
+    if (res.error) return showToast('Chyba: ' + res.error.message);
+    await loadAllData(); closeModal(); render(); showToast(editId ? 'Lék upraven' : 'Lék přidán');
   }
 
   async function toggleMedActive(id, isActive) {
@@ -1003,77 +1310,90 @@
     await loadAllData(); render();
   }
 
-  // --- Očkování ---
-  function openVaccForm() {
+  // --- Očkování (nové / úprava) ---
+  function openVaccForm(editId = '') {
+    const v = editId ? state.vaccinations.find(x => x.id === editId) : null;
     openModal(`
-      <h3 class="text-base font-bold text-stone-900 mb-3">💉 Přidat očkování</h3>
-      <form onsubmit="saveVacc(event)" class="space-y-3">
+      <h3 class="text-base font-bold text-stone-900 mb-3">${v ? '✏️ Upravit očkování' : '💉 Přidat očkování'}</h3>
+      <form onsubmit="saveVacc(event, '${editId}')" class="space-y-3">
         <div><label class="text-xs font-semibold text-stone-600">Název vakcíny / nemoci *</label>
-          <input name="vaccine_name" required placeholder="např. Tetanus / FSME-IMMUN" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+          <input name="vaccine_name" required value="${esc(v?.vaccine_name)}" placeholder="např. Tetanus / FSME-IMMUN" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
         <div><label class="text-xs font-semibold text-stone-600">Onemocnění (volitelné)</label>
-          <input name="disease" placeholder="Klíšťová encefalitida" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+          <input name="disease" value="${esc(v?.disease)}" placeholder="Klíšťová encefalitida" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
         <div class="grid grid-cols-2 gap-3">
           <div><label class="text-xs font-semibold text-stone-600">Datum aplikace *</label>
-            <input type="date" name="date_administered" required value="${todayISO()}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+            <input type="date" name="date_administered" required value="${v?.date_administered || todayISO()}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
           <div><label class="text-xs font-semibold text-stone-600">Další přeočkování</label>
-            <input type="date" name="next_due_date" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+            <input type="date" name="next_due_date" value="${v?.next_due_date || ''}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
         </div>
-        <div><label class="text-xs font-semibold text-stone-600">Šarže / poznámka</label>
-          <input name="batch_no" placeholder="Číslo šarže" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
-        <button type="submit" class="w-full py-2.5 rounded-xl bg-stone-900 text-yellow-300 font-bold text-sm">Uložit očkování</button>
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="text-xs font-semibold text-stone-600">Cena (Kč)</label>
+            <input type="number" step="any" min="0" name="price" value="${v?.price ?? ''}" placeholder="volitelné" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+          <div><label class="text-xs font-semibold text-stone-600">Šarže / poznámka</label>
+            <input name="batch_no" value="${esc(v?.batch_no)}" placeholder="Číslo šarže" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        </div>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-stone-900 text-yellow-300 font-bold text-sm">${v ? 'Uložit změny' : 'Uložit očkování'}</button>
       </form>`);
   }
 
-  async function saveVacc(e) {
+  async function saveVacc(e, editId = '') {
     e.preventDefault();
     const f = new FormData(e.target);
-    const { error } = await sb.from('health_vaccinations').insert({
+    const payload = {
       vaccine_name: f.get('vaccine_name'),
       disease: f.get('disease') || null,
       date_administered: f.get('date_administered'),
       next_due_date: f.get('next_due_date') || null,
+      price: parsePrice(f.get('price')),
       batch_no: f.get('batch_no') || null
-    });
-    if (error) return showToast('Chyba: ' + error.message);
-    await loadAllData(); closeModal(); render(); showToast('Očkování uloženo');
+    };
+    const res = editId
+      ? await sb.from('health_vaccinations').update(payload).eq('id', editId)
+      : await sb.from('health_vaccinations').insert(payload);
+    if (res.error) return showToast('Chyba: ' + res.error.message);
+    await loadAllData(); closeModal(); render(); showToast(editId ? 'Očkování upraveno' : 'Očkování uloženo');
   }
 
-  // --- Lékaři ---
-  function openDoctorForm() {
+  // --- Lékaři (nový / úprava) ---
+  function openDoctorForm(editId = '') {
+    const d = editId ? state.doctors.find(x => x.id === editId) : null;
     openModal(`
-      <h3 class="text-base font-bold text-stone-900 mb-3">👨‍⚕️ Přidat lékaře</h3>
-      <form onsubmit="saveDoctor(event)" class="space-y-3">
+      <h3 class="text-base font-bold text-stone-900 mb-3">${d ? '✏️ Upravit lékaře' : '👨‍⚕️ Přidat lékaře'}</h3>
+      <form onsubmit="saveDoctor(event, '${editId}')" class="space-y-3">
         <div><label class="text-xs font-semibold text-stone-600">Jméno lékaře *</label>
-          <input name="name" required placeholder="MUDr. Jan Novák" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+          <input name="name" required value="${esc(d?.name)}" placeholder="MUDr. Jan Novák" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
         <div class="grid grid-cols-2 gap-3">
           <div><label class="text-xs font-semibold text-stone-600">Obor</label>
-            <input name="specialty" placeholder="Praktik, Ortopedie..." class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+            <input name="specialty" value="${esc(d?.specialty)}" placeholder="Praktik, Ortopedie..." class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
           <div><label class="text-xs font-semibold text-stone-600">Telefon</label>
-            <input name="phone" placeholder="+420 ..." class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+            <input name="phone" value="${esc(d?.phone)}" placeholder="+420 ..." class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
         </div>
         <div><label class="text-xs font-semibold text-stone-600">Klinika / ordinace</label>
-          <input name="clinic_name" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+          <input name="clinic_name" value="${esc(d?.clinic_name)}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
         <div><label class="text-xs font-semibold text-stone-600">Adresa</label>
-          <input name="address" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+          <input name="address" value="${esc(d?.address)}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
         <div><label class="text-xs font-semibold text-stone-600">Poznámka</label>
-          <input name="notes" placeholder="Ordinační hodiny, objednávání..." class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
-        <button type="submit" class="w-full py-2.5 rounded-xl bg-stone-900 text-yellow-300 font-bold text-sm">Uložit lékaře</button>
+          <input name="notes" value="${esc(d?.notes)}" placeholder="Ordinační hodiny, objednávání..." class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-stone-900 text-yellow-300 font-bold text-sm">${d ? 'Uložit změny' : 'Uložit lékaře'}</button>
       </form>`);
   }
 
-  async function saveDoctor(e) {
+  async function saveDoctor(e, editId = '') {
     e.preventDefault();
     const f = new FormData(e.target);
-    const { error } = await sb.from('health_doctors').insert({
+    const payload = {
       name: f.get('name'),
       specialty: f.get('specialty') || null,
       phone: f.get('phone') || null,
       clinic_name: f.get('clinic_name') || null,
       address: f.get('address') || null,
       notes: f.get('notes') || null
-    });
-    if (error) return showToast('Chyba: ' + error.message);
-    await loadAllData(); closeModal(); render(); showToast('Lékař uložen');
+    };
+    const res = editId
+      ? await sb.from('health_doctors').update(payload).eq('id', editId)
+      : await sb.from('health_doctors').insert(payload);
+    if (res.error) return showToast('Chyba: ' + res.error.message);
+    await loadAllData(); closeModal(); render(); showToast(editId ? 'Lékař upraven' : 'Lékař uložen');
   }
 
   async function deleteRecord(table, id, goBack = false) {
