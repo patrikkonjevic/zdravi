@@ -124,6 +124,8 @@
     docsFilter: 'all',
     docsSearch: '',
     showAllUpcoming: false,
+    showHiddenTimeline: false,
+    expandedTimelineIds: {},
     activeCaseId: null,
     profile: null,
     cases: [],
@@ -362,6 +364,7 @@
 
   function openCaseDetail(caseId) {
     state.activeCaseId = caseId;
+    state.showHiddenTimeline = false;
     render();
     window.scrollTo(0, 0);
   }
@@ -369,6 +372,19 @@
   function closeCaseDetail() {
     state.activeCaseId = null;
     render();
+  }
+
+  function toggleTimelineExpand(id) {
+    state.expandedTimelineIds[id] = !state.expandedTimelineIds[id];
+    render();
+  }
+
+  async function toggleHideInTimeline(table, id, hide) {
+    const { error } = await sb.from(table).update({ hidden_in_timeline: hide }).eq('id', id);
+    if (error) return showToast('Chyba: ' + error.message);
+    await loadAllData();
+    render();
+    showToast(hide ? 'Skryto z časové osy' : 'Vráceno do časové osy');
   }
 
   function render() {
@@ -407,17 +423,10 @@
     const nowThreshold = new Date(Date.now() - 2 * 3600000);
     const items = [];
 
-    // Běžné návštěvy a prevence
     state.events.forEach(e => {
       if ((e.event_type === 'appointment' || e.event_type === 'prevention') && new Date(e.event_date) >= nowThreshold) {
-        items.push({
-          kind: 'event',
-          date: e.event_date,
-          title: e.title,
-          ev: e
-        });
+        items.push({ kind: 'event', date: e.event_date, title: e.title, ev: e });
       }
-      // Jednotlivé naplánované termíny ze sérií procedur
       if (e.event_type === 'procedure') {
         const sessions = getSessions(e);
         const total = e.total_sessions || sessions.length;
@@ -449,7 +458,7 @@
     const exp = calcExpenses();
 
     return `
-      <!-- Nadcházející termíny (včetně naplánovaných procedur) -->
+      <!-- Nadcházející termíny -->
       <section>
         <div class="flex items-center justify-between mb-2">
           <h2 class="text-xs font-extrabold uppercase tracking-wider text-stone-700">📅 Nadcházející termíny (${allUpcoming.length})</h2>
@@ -638,12 +647,40 @@
       }).join('')}</div>` : `<div class="bg-white/80 rounded-2xl p-8 border border-dashed border-yellow-400 text-xs text-stone-500 text-center">V této kategorii zatím nic není.</div>`}`;
   }
 
+  // Čárkovaná šipka směřující nahoru podél časové osy pro opakované/probíhající položky
+  function dashedUpArrowSvg(color = '#b45309') {
+    return `
+      <div class="absolute -left-[31px] -top-3 bottom-3 flex flex-col items-center pointer-events-none" title="Opakovaný průběh směrem k novějším datům">
+        <svg width="10" height="100%" viewBox="0 0 10 100" preserveAspectRatio="none" class="overflow-visible">
+          <polyline points="2,7 5,1 8,7" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
+          <line x1="5" y1="3" x2="5" y2="100" stroke="${color}" stroke-width="1.8" stroke-dasharray="4 3" vector-effect="non-scaling-stroke" />
+        </svg>
+      </div>`;
+  }
+
   function renderCaseDetail(c) {
     if (!c) return '';
-    const events = state.events.filter(e => e.case_id === c.id).map(e => ({ kind: 'event', date: e.event_date, data: e }));
-    const docs = state.documents.filter(d => d.case_id === c.id).map(d => ({ kind: 'doc', date: d.doc_date || d.created_at, data: d }));
-    const meds = state.meds.filter(m => m.case_id === c.id).map(m => ({ kind: 'med', date: m.start_date || m.created_at, data: m }));
-    const timeline = [...events, ...docs, ...meds].sort((a, b) => new Date(b.date) - new Date(a.date));
+
+    const events = state.events.filter(e => e.case_id === c.id).map(e => {
+      const sessions = getSessions(e);
+      // U procedury řadíme podle PRVNÍHO termínu, aby na ose zůstala jen ta první s šipkou nahoru
+      const anchorDate = (e.event_type === 'procedure' && sessions.length > 0 && sessions[0].date)
+        ? sessions[0].date
+        : e.event_date;
+      return { kind: 'event', table: 'health_events', date: anchorDate, hidden: !!e.hidden_in_timeline, data: e };
+    });
+
+    const docs = state.documents.filter(d => d.case_id === c.id).map(d => ({
+      kind: 'doc', table: 'health_documents', date: d.doc_date || d.created_at, hidden: !!d.hidden_in_timeline, data: d
+    }));
+
+    const meds = state.meds.filter(m => m.case_id === c.id).map(m => ({
+      kind: 'med', table: 'health_medications', date: m.start_date || m.created_at, hidden: !!m.hidden_in_timeline, data: m
+    }));
+
+    const allItems = [...events, ...docs, ...meds].sort((a, b) => new Date(b.date) - new Date(a.date));
+    const hiddenCount = allItems.filter(x => x.hidden).length;
+    const timeline = state.showHiddenTimeline ? allItems : allItems.filter(x => !x.hidden);
     const totalCost = getCaseTotalCost(c.id);
 
     const typeLabels = { appointment: '📅 Návštěva', symptom: '🩺 Příznak', procedure: '💆 Procedura', exam: '🔬 Vyšetření', prevention: '🛡️ Prevence' };
@@ -670,40 +707,75 @@
       </div>
 
       <section class="space-y-3">
-        <h2 class="text-xs font-extrabold uppercase tracking-wider text-stone-700">Časová osa (${timeline.length})</h2>
-        ${timeline.length ? `<div class="space-y-3 border-l-2 border-amber-400 ml-2 pl-4">${timeline.map(item => {
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-xs font-extrabold uppercase tracking-wider text-stone-700">Časová osa (${timeline.length})</h2>
+          ${hiddenCount > 0 ? `
+            <button onclick="state.showHiddenTimeline=!state.showHiddenTimeline;render()"
+              class="text-[11px] font-bold px-2.5 py-1 rounded-lg ${state.showHiddenTimeline ? 'bg-stone-900 text-yellow-300' : 'bg-yellow-200 text-stone-800'}">
+              ${state.showHiddenTimeline ? '🙈 Skrýt skryté' : `👁️ Skryté (${hiddenCount})`}
+            </button>` : ''}
+        </div>
+
+        ${timeline.length ? `<div class="space-y-3.5 border-l-2 border-amber-400 ml-3 pl-5">${timeline.map(item => {
+          const hiddenCls = item.hidden ? 'opacity-60 border-dashed bg-stone-50' : 'bg-white';
+          const hideBtn = item.hidden
+            ? `<button onclick="toggleHideInTimeline('${item.table}', '${item.data.id}', false)" title="Vrátit do časové osy" class="px-1.5 py-0.5 rounded-md bg-yellow-200 text-stone-900 text-[11px] font-bold">👁️ Vrátit</button>`
+            : `<button onclick="toggleHideInTimeline('${item.table}', '${item.data.id}', true)" title="Skrýt z časové osy" class="p-1 text-stone-400 hover:text-stone-900 text-xs">🙈</button>`;
+
+          // --- UDÁLOST (včetně rozbalovací série procedur) ---
           if (item.kind === 'event') {
             const e = item.data;
             const sessions = getSessions(e);
+            const isProc = e.event_type === 'procedure';
+            const totalSess = e.total_sessions || sessions.length;
+            const isRepeatingProc = isProc && (sessions.length > 1 || totalSess > 1);
+            const lastSessionDate = sessions.length > 0 ? sessions[sessions.length - 1].date : null;
+            const isExpanded = !!state.expandedTimelineIds[e.id];
+
             return `
-              <div class="bg-white rounded-2xl p-3.5 border border-yellow-300 shadow-sm relative">
-                <span class="w-2.5 h-2.5 rounded-full bg-stone-900 absolute -left-[22px] top-4 ring-4 ring-yellow-100"></span>
+              <div class="${hiddenCls} rounded-2xl p-3.5 border border-yellow-300 shadow-sm relative">
+                <span class="w-2.5 h-2.5 rounded-full bg-stone-900 absolute -left-[26px] top-4 ring-4 ring-yellow-100"></span>
+                ${isRepeatingProc ? dashedUpArrowSvg('#b45309') : ''}
                 <div class="flex items-start justify-between gap-2">
-                  <div>
-                    <div class="text-[11px] font-bold text-amber-800">${typeLabels[e.event_type] || e.event_type} • ${fmtDateTime(e.event_date)}</div>
+                  <div class="min-w-0">
+                    <div class="text-[11px] font-bold text-amber-800">
+                      ${typeLabels[e.event_type] || e.event_type} • ${fmtDateTime(item.date)}
+                    </div>
                     <div class="font-bold text-sm text-stone-900 mt-0.5">${esc(e.title)}</div>
+                    ${isRepeatingProc && lastSessionDate ? `
+                      <div class="inline-flex items-center gap-1 mt-1 text-[11px] font-bold text-amber-900 bg-amber-100/90 px-2 py-0.5 rounded-md border border-amber-300 border-dashed">
+                        <span>⇡</span><span>probíhá až do ${fmtDate(lastSessionDate)}</span>
+                      </div>` : ''}
                   </div>
-                  <div class="flex items-center gap-1 shrink-0">
+                  <div class="flex items-center gap-0.5 shrink-0">
+                    ${hideBtn}
                     <button onclick="openEventForm('${e.event_type}', '${e.case_id || ''}', '${e.id}')" title="Upravit" class="p-1 text-stone-400 hover:text-stone-900 text-xs">✏️</button>
                     <button onclick="deleteRecord('health_events', '${e.id}')" class="p-1 text-stone-300 hover:text-rose-500 text-xs">✕</button>
                   </div>
                 </div>
-                <div class="flex flex-wrap gap-1.5 mt-1">
+                <div class="flex flex-wrap gap-1.5 mt-1.5">
                   ${e.severity ? `<span class="text-xs text-amber-700 font-bold">Intenzita: ${e.severity}/10</span>` : ''}
                   ${priceBadge(e.price)}
                 </div>
                 ${e.doctor_id ? `<div class="text-xs text-stone-500 mt-0.5">👨‍⚕️ ${esc(getDoctorName(e.doctor_id))}</div>` : ''}
                 ${e.notes ? `<p class="text-xs text-stone-600 mt-1.5 whitespace-pre-line">${esc(e.notes)}</p>` : ''}
-                ${e.event_type === 'procedure' && (e.total_sessions || sessions.length) ? `
+
+                ${isProc && totalSess > 0 ? `
                   <div class="mt-2.5 pt-2.5 border-t border-yellow-100 space-y-2">
                     <div class="flex items-center justify-between gap-2">
-                      <span class="text-xs font-bold text-stone-700">Postup: ${e.completed_sessions}/${e.total_sessions || sessions.length}</span>
-                      ${e.completed_sessions < (e.total_sessions || sessions.length) ? `<button onclick="incrementProcedure('${e.id}')" class="px-2.5 py-1 rounded-lg bg-stone-900 text-yellow-300 text-xs font-bold">+1 splněno</button>` : `<span class="text-xs text-emerald-700 font-bold">✓ Hotovo</span>`}
+                      <span class="text-xs font-bold text-stone-700">Postup: ${e.completed_sessions}/${totalSess}</span>
+                      <div class="flex items-center gap-1.5">
+                        ${sessions.length ? `
+                          <button onclick="toggleTimelineExpand('${e.id}')" class="px-2.5 py-1 rounded-lg bg-yellow-100 border border-yellow-300 text-stone-900 text-xs font-bold">
+                            ${isExpanded ? '▴ Skrýt termíny' : `▾ Termíny (${sessions.length})`}
+                          </button>` : ''}
+                        ${e.completed_sessions < totalSess ? `<button onclick="incrementProcedure('${e.id}')" class="px-2.5 py-1 rounded-lg bg-stone-900 text-yellow-300 text-xs font-bold">+1</button>` : `<span class="text-xs text-emerald-700 font-bold">✓ Hotovo</span>`}
+                      </div>
                     </div>
-                    ${sessions.length ? `
+                    ${sessions.length && isExpanded ? `
                       <div class="space-y-1 pt-1">
                         ${sessions.map((s, idx) => `
-                          <label class="flex items-center justify-between text-xs px-2 py-1 rounded-lg ${s.done ? 'bg-emerald-50 text-stone-400 line-through' : 'bg-yellow-50 text-stone-800'} cursor-pointer">
+                          <label class="flex items-center justify-between text-xs px-2.5 py-1.5 rounded-lg ${s.done ? 'bg-emerald-50 text-stone-400 line-through' : 'bg-yellow-50 text-stone-800'} cursor-pointer">
                             <span class="flex items-center gap-2">
                               <input type="checkbox" ${s.done ? 'checked' : ''} onchange="toggleProcedureSession('${e.id}', ${idx})" class="accent-stone-900" />
                               <span>#${idx + 1} • ${fmtDateTime(s.date)}</span>
@@ -712,41 +784,58 @@
                           </label>`).join('')}
                       </div>` : ''}
                   </div>` : ''}
+
                 ${e.event_type === 'appointment' ? `<button onclick="downloadICS('${e.id}')" class="mt-2 text-[11px] font-bold text-amber-800 underline">📅 Přidat do kalendáře (.ics)</button>` : ''}
               </div>`;
           }
+
+          // --- DOKUMENT ---
           if (item.kind === 'doc') {
             const d = item.data;
             return `
-              <div class="bg-white rounded-2xl p-3.5 border border-yellow-300 shadow-sm relative flex items-center justify-between gap-2">
-                <span class="w-2.5 h-2.5 rounded-full bg-amber-500 absolute -left-[22px] top-4 ring-4 ring-yellow-100"></span>
+              <div class="${hiddenCls} rounded-2xl p-3.5 border border-yellow-300 shadow-sm relative flex items-center justify-between gap-2">
+                <span class="w-2.5 h-2.5 rounded-full bg-amber-500 absolute -left-[26px] top-4 ring-4 ring-yellow-100"></span>
                 <div onclick="openDocumentViewer('${d.id}')" class="cursor-pointer flex-1 min-w-0">
                   <div class="text-[11px] font-bold text-amber-700">📄 Dokument • ${fmtDate(d.doc_date)}</div>
                   <div class="font-bold text-sm text-stone-900 mt-0.5 truncate">${esc(d.title)}</div>
                   <div class="mt-1">${priceBadge(d.price)}</div>
                   ${d.notes ? `<div class="text-xs text-stone-500 mt-0.5">${esc(d.notes)}</div>` : ''}
                 </div>
-                <div class="flex items-center gap-1 shrink-0">
+                <div class="flex items-center gap-0.5 shrink-0">
+                  ${hideBtn}
                   <button onclick="openDocForm('${d.case_id || ''}', '${d.id}')" title="Upravit" class="p-1.5 rounded-lg bg-stone-100 text-xs">✏️</button>
                   <button onclick="openDocumentViewer('${d.id}')" class="px-2.5 py-1.5 rounded-lg bg-stone-900 text-yellow-300 text-xs font-bold">Otevřít</button>
                 </div>
               </div>`;
           }
+
+          // --- LÉK ---
           const m = item.data;
+          const hasMedRange = !!(m.end_date || m.is_active);
           return `
-            <div class="bg-white rounded-2xl p-3.5 border border-yellow-300 shadow-sm relative">
-              <span class="w-2.5 h-2.5 rounded-full bg-emerald-600 absolute -left-[22px] top-4 ring-4 ring-yellow-100"></span>
-              <div class="flex items-center justify-between gap-2">
-                <div class="text-[11px] font-bold text-emerald-700">💊 Lék • od ${fmtDate(m.start_date)}</div>
-                <div class="flex items-center gap-1.5">
-                  ${priceBadge(m.price)}
+            <div class="${hiddenCls} rounded-2xl p-3.5 border border-yellow-300 shadow-sm relative">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-600 absolute -left-[26px] top-4 ring-4 ring-yellow-100"></span>
+              ${hasMedRange ? dashedUpArrowSvg('#059669') : ''}
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <div class="text-[11px] font-bold text-emerald-700">💊 Lék • od ${fmtDate(m.start_date)}</div>
+                  <div class="font-bold text-sm text-stone-900 mt-0.5">${esc(m.name)} ${m.dosage ? `(${esc(m.dosage)})` : ''}</div>
+                  ${hasMedRange ? `
+                    <div class="inline-flex items-center gap-1 mt-1 text-[11px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-300 border-dashed">
+                      <span>⇡</span><span>${m.end_date ? `do ${fmtDate(m.end_date)}` : 'aktuálně užíváno'}</span>
+                    </div>` : ''}
+                </div>
+                <div class="flex items-center gap-0.5 shrink-0">
+                  ${hideBtn}
                   <button onclick="openMedForm('${m.id}')" title="Upravit" class="p-1 text-stone-400 hover:text-stone-900 text-xs">✏️</button>
                 </div>
               </div>
-              <div class="font-bold text-sm text-stone-900 mt-0.5">${esc(m.name)} ${m.dosage ? `(${esc(m.dosage)})` : ''}</div>
-              <div class="text-xs text-stone-500">${esc(m.frequency || '')} ${m.notes ? '• ' + esc(m.notes) : ''}</div>
+              <div class="flex flex-wrap items-center gap-2 mt-1">
+                ${priceBadge(m.price)}
+                <span class="text-xs text-stone-500">${esc(m.frequency || '')} ${m.notes ? '• ' + esc(m.notes) : ''}</span>
+              </div>
             </div>`;
-        }).join('')}</div>` : `<div class="bg-white/80 rounded-2xl p-6 border border-dashed border-yellow-400 text-xs text-stone-500 text-center">Zatím žádné záznamy v této kauze.</div>`}
+        }).join('')}</div>` : `<div class="bg-white/80 rounded-2xl p-6 border border-dashed border-yellow-400 text-xs text-stone-500 text-center">Žádné viditelné záznamy v této kauze.</div>`}
       </section>`;
   }
 
