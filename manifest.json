@@ -1,0 +1,17 @@
+{
+  "name": "Zdravotní karta",
+  "short_name": "Zdraví",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#fef9c3",
+  "theme_color": "#facc15",
+  "icons": [
+    {
+      "src": "./icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
