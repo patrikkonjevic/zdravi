@@ -1,0 +1,1090 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Zdravotní karta</title>
+  <meta name="theme-color" content="#facc15" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Zdraví" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" href="./icon.png" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    body { -webkit-tap-highlight-color: transparent; padding-bottom: env(safe-area-inset-bottom); }
+    .pb-safe { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
+    .nav-safe { padding-bottom: env(safe-area-inset-bottom); }
+    .hide-scrollbar::-webkit-scrollbar { display: none; }
+    .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="bg-yellow-100 text-stone-900 antialiased select-none">
+
+  <!-- ==================== LOGIN SCREEN ==================== -->
+  <div id="auth-screen" class="min-h-screen flex items-center justify-center p-5 hidden">
+    <div class="w-full max-w-sm bg-white rounded-3xl shadow-md border border-yellow-300 p-6">
+      <div class="w-12 h-12 rounded-2xl bg-yellow-400 text-stone-900 flex items-center justify-center text-2xl mb-4 shadow-sm">🩺</div>
+      <h1 class="text-xl font-bold text-stone-900">Zdravotní karta</h1>
+      <p class="text-sm text-stone-500 mt-1 mb-6">Přihlas se svým účtem pro přístup k záznamům.</p>
+      <form id="login-form" class="space-y-4">
+        <div>
+          <label class="block text-xs font-semibold text-stone-600 mb-1">E-mail</label>
+          <input type="email" id="login-email" required autocomplete="email"
+            class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-yellow-400" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-stone-600 mb-1">Heslo</label>
+          <input type="password" id="login-password" required autocomplete="current-password"
+            class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-yellow-400" />
+        </div>
+        <div id="login-error" class="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-2.5 hidden"></div>
+        <button type="submit" id="login-btn"
+          class="w-full py-3 rounded-xl bg-stone-900 hover:bg-stone-800 active:scale-[0.99] text-yellow-300 font-semibold text-sm transition">
+          Přihlásit se
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MAIN APP ==================== -->
+  <div id="app-shell" class="max-w-lg mx-auto min-h-screen hidden relative">
+    <!-- Top Header -->
+    <header class="sticky top-0 z-20 bg-yellow-400/95 backdrop-blur-sm border-b border-yellow-500/40 px-4 py-3 flex items-center justify-between shadow-sm">
+      <div class="flex items-center gap-2.5">
+        <button id="back-btn" onclick="closeCaseDetail()" class="hidden p-1.5 -ml-1.5 rounded-lg hover:bg-yellow-500/30 text-stone-900 font-bold text-lg">←</button>
+        <div>
+          <h1 id="header-title" class="text-base font-extrabold text-stone-900 leading-tight">Zdravotní karta</h1>
+          <p id="header-subtitle" class="text-[11px] font-medium text-stone-800/80"></p>
+        </div>
+      </div>
+      <button onclick="openProfileModal()" title="Nouzová ID karta a profil"
+        class="px-3 py-1.5 rounded-xl bg-stone-900 text-yellow-300 text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition shadow-sm">
+        <span>🆔</span><span>ID karta</span>
+      </button>
+    </header>
+
+    <!-- Content Area -->
+    <main id="main-content" class="p-4 pb-safe space-y-5"></main>
+
+    <!-- Floating Action Button -->
+    <button onclick="openQuickAdd()" aria-label="Přidat záznam"
+      class="fixed right-4 bottom-20 z-30 w-14 h-14 rounded-2xl bg-stone-900 hover:bg-stone-800 active:scale-95 text-yellow-300 text-3xl leading-none shadow-lg shadow-stone-900/25 flex items-center justify-center transition">
+      +
+    </button>
+
+    <!-- Bottom Navigation -->
+    <nav class="fixed bottom-0 left-0 right-0 z-20 bg-yellow-50/95 backdrop-blur-sm border-t border-yellow-300 nav-safe">
+      <div class="max-w-lg mx-auto grid grid-cols-4 h-16">
+        <button onclick="switchTab('dashboard')" data-tab="dashboard" class="nav-btn flex flex-col items-center justify-center gap-0.5 text-stone-900">
+          <span class="text-lg">🏠</span><span class="text-[11px] font-bold">Přehled</span>
+        </button>
+        <button onclick="switchTab('cases')" data-tab="cases" class="nav-btn flex flex-col items-center justify-center gap-0.5 text-stone-400">
+          <span class="text-lg">🩹</span><span class="text-[11px] font-bold">Kauzy</span>
+        </button>
+        <button onclick="switchTab('records')" data-tab="records" class="nav-btn flex flex-col items-center justify-center gap-0.5 text-stone-400">
+          <span class="text-lg">📋</span><span class="text-[11px] font-bold">Kartotéka</span>
+        </button>
+        <button onclick="switchTab('docs')" data-tab="docs" class="nav-btn flex flex-col items-center justify-center gap-0.5 text-stone-400">
+          <span class="text-lg">📄</span><span class="text-[11px] font-bold">Dokumenty</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <!-- ==================== MODAL / BOTTOM SHEET ==================== -->
+  <div id="modal-overlay" class="fixed inset-0 z-40 bg-stone-900/55 backdrop-blur-sm hidden flex items-end sm:items-center justify-center" onclick="if(event.target===this) closeModal()">
+    <div id="modal-box" class="w-full max-w-lg bg-white rounded-t-3xl sm:rounded-3xl max-h-[90vh] overflow-y-auto p-5 shadow-xl border-t-4 border-yellow-400">
+      <div class="w-10 h-1 bg-stone-300 rounded-full mx-auto mb-4 sm:hidden"></div>
+      <div id="modal-content"></div>
+    </div>
+  </div>
+
+  <!-- ==================== TOAST ==================== -->
+  <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-stone-900 text-yellow-300 text-xs font-semibold shadow-lg hidden"></div>
+
+<script>
+  // =========================================================================
+  // KONFIGURACE SUPABASE – DOPLŇ STEJNÉ ÚDAJE JAKO V GARÁŽI / ROZPOČTU
+  // =========================================================================
+  const SUPABASE_URL = 'https://nzxcgnpubmtrldahzgma.supabase.co';
+  const SUPABASE_ANON_KEY = 'sb_publishable_ONTmaq5lpo-fjChiIx0fUQ_j6RKNtHT';
+
+  const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+  }
+
+  const state = {
+    user: null,
+    tab: 'dashboard',
+    recordsSubTab: 'meds',
+    casesFilter: 'active',
+    docsFilter: 'all',
+    docsSearch: '',
+    activeCaseId: null,
+    profile: null,
+    cases: [],
+    events: [],
+    meds: [],
+    vaccinations: [],
+    doctors: [],
+    documents: []
+  };
+
+  // ==================== POMOCNÉ FUNKCE ====================
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+  const fmtDate = (d) => d ? new Date(d).toLocaleDateString('cs-CZ') : '';
+  const fmtDateTime = (d) => d ? new Date(d).toLocaleString('cs-CZ', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' }) : '';
+  const todayISO = () => new Date().toISOString().slice(0, 10);
+  const nowLocalISO = () => {
+    const d = new Date();
+    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+    return d.toISOString().slice(0, 16);
+  };
+
+  function showToast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.remove('hidden');
+    clearTimeout(t._timer);
+    t._timer = setTimeout(() => t.classList.add('hidden'), 2600);
+  }
+
+  function openModal(html) {
+    document.getElementById('modal-content').innerHTML = html;
+    document.getElementById('modal-overlay').classList.remove('hidden');
+  }
+
+  function closeModal() {
+    document.getElementById('modal-overlay').classList.add('hidden');
+    document.getElementById('modal-content').innerHTML = '';
+  }
+
+  function daysUntil(dateStr) {
+    if (!dateStr) return null;
+    const now = new Date(); now.setHours(0,0,0,0);
+    const target = new Date(dateStr); target.setHours(0,0,0,0);
+    return Math.round((target - now) / 86400000);
+  }
+
+  function getCaseTitle(id) {
+    return state.cases.find(c => c.id === id)?.title || '';
+  }
+
+  function getDoctorName(id) {
+    const d = state.doctors.find(x => x.id === id);
+    return d ? `${d.name}${d.specialty ? ' (' + d.specialty + ')' : ''}` : '';
+  }
+
+  function downloadICS(eventId) {
+    const ev = state.events.find(e => e.id === eventId);
+    if (!ev) return;
+    const start = new Date(ev.event_date);
+    const end = new Date(start.getTime() + 60 * 60 * 1000);
+    const fmtICS = (dt) => dt.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
+    const doc = state.doctors.find(d => d.id === ev.doctor_id);
+    const loc = doc ? [doc.clinic_name, doc.address].filter(Boolean).join(', ') : '';
+    const desc = [doc ? `Lékař: ${doc.name}` : '', ev.notes || ''].filter(Boolean).join('\\n');
+    const ics = [
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ZdravotniKarta//CZ',
+      'BEGIN:VEVENT',
+      `UID:${ev.id}@zdravotni-karta`,
+      `DTSTART:${fmtICS(start)}`,
+      `DTEND:${fmtICS(end)}`,
+      `SUMMARY:${ev.title}`,
+      loc ? `LOCATION:${loc}` : '',
+      desc ? `DESCRIPTION:${desc}` : '',
+      'END:VEVENT', 'END:VCALENDAR'
+    ].filter(Boolean).join('\r\n');
+    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `termin-${ev.event_date.slice(0,10)}.ics`;
+    a.click();
+  }
+
+  async function prepareFileForUpload(file) {
+    if (!file.type.startsWith('image/')) {
+      return { blob: file, ext: file.name.split('.').pop().toLowerCase() || 'pdf', mime: file.type };
+    }
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        const maxW = 1600;
+        let w = img.width, h = img.height;
+        if (w > maxW) { h = Math.round(h * (maxW / w)); w = maxW; }
+        const canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+        canvas.toBlob((blob) => {
+          if (!blob) return reject(new Error('Komprese selhala'));
+          resolve({ blob, ext: 'jpg', mime: 'image/jpeg' });
+        }, 'image/jpeg', 0.78);
+      };
+      img.onerror = reject;
+      img.src = URL.createObjectURL(file);
+    });
+  }
+
+  // ==================== AUTENTIZACE & NAČTENÍ DAT ====================
+  async function initAuth() {
+    const { data: { session } } = await sb.auth.getSession();
+    if (session?.user) {
+      await onSignedIn(session.user);
+    } else {
+      showAuthScreen();
+    }
+    sb.auth.onAuthStateChange(async (_event, session) => {
+      if (session?.user && !state.user) {
+        await onSignedIn(session.user);
+      } else if (!session) {
+        state.user = null;
+        showAuthScreen();
+      }
+    });
+  }
+
+  function showAuthScreen() {
+    document.getElementById('app-shell').classList.add('hidden');
+    document.getElementById('auth-screen').classList.remove('hidden');
+  }
+
+  async function onSignedIn(user) {
+    state.user = user;
+    document.getElementById('auth-screen').classList.add('hidden');
+    document.getElementById('app-shell').classList.remove('hidden');
+    await loadAllData();
+    render();
+  }
+
+  document.getElementById('login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errBox = document.getElementById('login-error');
+    const btn = document.getElementById('login-btn');
+    errBox.classList.add('hidden');
+    btn.disabled = true; btn.textContent = 'Přihlašuji...';
+    const email = document.getElementById('login-email').value.trim();
+    const password = document.getElementById('login-password').value;
+    const { error } = await sb.auth.signInWithPassword({ email, password });
+    btn.disabled = false; btn.textContent = 'Přihlásit se';
+    if (error) {
+      errBox.textContent = 'Neplatný e-mail nebo heslo.';
+      errBox.classList.remove('hidden');
+    }
+  });
+
+  async function logout() {
+    await sb.auth.signOut();
+    closeModal();
+    showToast('Odhlášeno');
+  }
+
+  async function loadAllData() {
+    const [p, c, ev, m, v, d, doc] = await Promise.all([
+      sb.from('health_profiles').select('*').maybeSingle(),
+      sb.from('health_cases').select('*').order('start_date', { ascending: false }),
+      sb.from('health_events').select('*').order('event_date', { ascending: false }),
+      sb.from('health_medications').select('*').order('created_at', { ascending: false }),
+      sb.from('health_vaccinations').select('*').order('next_due_date', { ascending: true }),
+      sb.from('health_doctors').select('*').order('name', { ascending: true }),
+      sb.from('health_documents').select('*').order('doc_date', { ascending: false })
+    ]);
+    state.profile = p.data || null;
+    state.cases = c.data || [];
+    state.events = ev.data || [];
+    state.meds = m.data || [];
+    state.vaccinations = v.data || [];
+    state.doctors = d.data || [];
+    state.documents = doc.data || [];
+  }
+
+  // ==================== NAVIGACE & RENDER ====================
+  function switchTab(tab) {
+    state.tab = tab;
+    state.activeCaseId = null;
+    document.querySelectorAll('.nav-btn').forEach(b => {
+      const active = b.dataset.tab === tab;
+      b.classList.toggle('text-stone-900', active);
+      b.classList.toggle('text-stone-400', !active);
+    });
+    render();
+    window.scrollTo(0, 0);
+  }
+
+  function openCaseDetail(caseId) {
+    state.activeCaseId = caseId;
+    render();
+    window.scrollTo(0, 0);
+  }
+
+  function closeCaseDetail() {
+    state.activeCaseId = null;
+    render();
+  }
+
+  function render() {
+    const backBtn = document.getElementById('back-btn');
+    const titleEl = document.getElementById('header-title');
+    const subEl = document.getElementById('header-subtitle');
+    const main = document.getElementById('main-content');
+
+    if (state.activeCaseId) {
+      const c = state.cases.find(x => x.id === state.activeCaseId);
+      backBtn.classList.remove('hidden');
+      titleEl.textContent = c ? c.title : 'Detail kauzy';
+      subEl.textContent = c ? `${c.body_part ? c.body_part + ' • ' : ''}od ${fmtDate(c.start_date)}` : '';
+      main.innerHTML = renderCaseDetail(c);
+      return;
+    }
+
+    backBtn.classList.add('hidden');
+    const titles = {
+      dashboard: ['Zdravotní karta', state.profile?.full_name || state.user?.email || ''],
+      cases: ['Kauzy a potíže', `${state.cases.filter(c => c.status === 'active').length} aktivních`],
+      records: ['Kartotéka', 'Léky, očkování a lékaři'],
+      docs: ['Dokumenty', `${state.documents.length} nahraných zpráv`]
+    };
+    titleEl.textContent = titles[state.tab][0];
+    subEl.textContent = titles[state.tab][1];
+
+    if (state.tab === 'dashboard') main.innerHTML = renderDashboard();
+    else if (state.tab === 'cases') main.innerHTML = renderCases();
+    else if (state.tab === 'records') main.innerHTML = renderRecords();
+    else if (state.tab === 'docs') main.innerHTML = renderDocs();
+  }
+
+  // -------------------- 1. PŘEHLED --------------------
+  function renderDashboard() {
+    const now = new Date();
+    const upcoming = state.events
+      .filter(e => (e.event_type === 'appointment' || e.event_type === 'prevention') && new Date(e.event_date) >= new Date(now.getTime() - 3600000))
+      .sort((a, b) => new Date(a.event_date) - new Date(b.event_date))
+      .slice(0, 5);
+
+    const activeProcs = state.events.filter(e => e.event_type === 'procedure' && e.total_sessions && e.completed_sessions < e.total_sessions);
+    const activeMeds = state.meds.filter(m => m.is_active);
+    const activeCases = state.cases.filter(c => c.status === 'active');
+    const dueVacc = state.vaccinations.filter(v => v.next_due_date && daysUntil(v.next_due_date) <= 90);
+
+    return `
+      <!-- Nadcházející termíny -->
+      <section>
+        <h2 class="text-xs font-extrabold uppercase tracking-wider text-stone-700 mb-2">📅 Nadcházející termíny</h2>
+        ${upcoming.length ? `<div class="space-y-2.5">${upcoming.map(ev => {
+          const d = daysUntil(ev.event_date);
+          const badge = d === 0 ? 'Dnes' : d === 1 ? 'Zítra' : `Za ${d} dní`;
+          const doc = getDoctorName(ev.doctor_id);
+          const cTitle = getCaseTitle(ev.case_id);
+          return `
+            <div class="bg-white rounded-2xl p-3.5 border border-yellow-300 shadow-sm">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <span class="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-yellow-300 text-stone-900 mb-1">${badge} • ${fmtDateTime(ev.event_date)}</span>
+                  <div class="font-bold text-sm text-stone-900">${esc(ev.title)}</div>
+                  ${doc ? `<div class="text-xs text-stone-500 mt-0.5">👨‍⚕️ ${esc(doc)}</div>` : ''}
+                  ${cTitle ? `<button onclick="openCaseDetail('${ev.case_id}')" class="mt-1.5 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-100 text-amber-900">🏷️ ${esc(cTitle)}</button>` : ''}
+                </div>
+                <button onclick="downloadICS('${ev.id}')" title="Přidat do kalendáře" class="p-2 rounded-xl bg-yellow-100 hover:bg-yellow-200 text-xs font-bold text-stone-800 shrink-0">📅 .ics</button>
+              </div>
+            </div>`;
+        }).join('')}</div>` : `<div class="bg-white/80 rounded-2xl p-4 border border-dashed border-yellow-400 text-xs text-stone-500 text-center">Žádné naplánované návštěvy</div>`}
+      </section>
+
+      <!-- Probíhající procedury -->
+      ${activeProcs.length ? `
+      <section>
+        <h2 class="text-xs font-extrabold uppercase tracking-wider text-stone-700 mb-2">💆 Probíhající procedury</h2>
+        <div class="space-y-2.5">${activeProcs.map(p => renderProcedureCard(p)).join('')}</div>
+      </section>` : ''}
+
+      <!-- Aktivní léčba -->
+      <section>
+        <h2 class="text-xs font-extrabold uppercase tracking-wider text-stone-700 mb-2">💊 Aktuálně užívané léky</h2>
+        ${activeMeds.length ? `
+          <div class="bg-white rounded-2xl border border-yellow-300 shadow-sm divide-y divide-yellow-100">
+            ${activeMeds.map(m => `
+              <div class="p-3.5 flex items-center justify-between gap-2">
+                <div>
+                  <div class="font-bold text-sm text-stone-900">${esc(m.name)} ${m.dosage ? `<span class="text-stone-500 font-normal">(${esc(m.dosage)})</span>` : ''}</div>
+                  <div class="text-xs text-stone-500">${esc(m.frequency || 'Dle potřeby')}${m.end_date ? ` • do ${fmtDate(m.end_date)}` : ''}</div>
+                </div>
+                ${m.case_id ? `<button onclick="openCaseDetail('${m.case_id}')" class="text-[11px] font-semibold px-2 py-1 rounded-lg bg-amber-100 text-amber-900 shrink-0">🏷️ ${esc(getCaseTitle(m.case_id))}</button>` : ''}
+              </div>`).join('')}
+          </div>` : `<div class="bg-white/80 rounded-2xl p-4 border border-dashed border-yellow-400 text-xs text-stone-500 text-center">Žádné aktivní léky</div>`}
+      </section>
+
+      <!-- Blížící se přeočkování -->
+      ${dueVacc.length ? `
+      <section>
+        <h2 class="text-xs font-extrabold uppercase tracking-wider text-stone-700 mb-2">🔔 Blížící se přeočkování</h2>
+        <div class="space-y-2">
+          ${dueVacc.map(v => {
+            const d = daysUntil(v.next_due_date);
+            const dot = d < 0 ? '🔴 Po termínu' : `🟡 Za ${d} dní`;
+            return `
+              <div class="bg-white rounded-2xl p-3.5 border border-yellow-300 shadow-sm flex items-center justify-between">
+                <div>
+                  <div class="font-bold text-sm text-stone-900">${esc(v.vaccine_name)}</div>
+                  <div class="text-xs text-stone-500">Termín: ${fmtDate(v.next_due_date)}</div>
+                </div>
+                <span class="text-xs font-bold">${dot}</span>
+              </div>`;
+          }).join('')}
+        </div>
+      </section>` : ''}
+
+      <!-- Aktivní kauzy -->
+      <section>
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="text-xs font-extrabold uppercase tracking-wider text-stone-700">🩹 Aktivní kauzy (${activeCases.length})</h2>
+          <button onclick="openCaseForm()" class="text-xs font-bold text-stone-900 underline decoration-yellow-500 decoration-2">+ Nová kauza</button>
+        </div>
+        ${activeCases.length ? `
+          <div class="grid grid-cols-1 gap-2">
+            ${activeCases.map(c => `
+              <button onclick="openCaseDetail('${c.id}')" class="text-left bg-white rounded-2xl p-3.5 border border-yellow-300 shadow-sm flex items-center justify-between active:scale-[0.99] transition">
+                <div>
+                  <div class="font-bold text-sm text-stone-900">${esc(c.title)}</div>
+                  <div class="text-xs text-stone-500">${c.body_part ? esc(c.body_part) + ' • ' : ''}Od ${fmtDate(c.start_date)}</div>
+                </div>
+                <span class="text-stone-400 text-lg font-bold">›</span>
+              </button>`).join('')}
+          </div>` : `<div class="bg-white/80 rounded-2xl p-4 border border-dashed border-yellow-400 text-xs text-stone-500 text-center">Žádné otevřené zdravotní kauzy</div>`}
+      </section>`;
+  }
+
+  function renderProcedureCard(p) {
+    const pct = Math.min(100, Math.round((p.completed_sessions / p.total_sessions) * 100));
+    return `
+      <div class="bg-white rounded-2xl p-3.5 border border-yellow-300 shadow-sm">
+        <div class="flex items-center justify-between gap-2 mb-2">
+          <div>
+            <div class="font-bold text-sm text-stone-900">${esc(p.title)}</div>
+            <div class="text-xs text-stone-500">${p.completed_sessions} z ${p.total_sessions} splněno${p.case_id ? ' • ' + esc(getCaseTitle(p.case_id)) : ''}</div>
+          </div>
+          ${p.completed_sessions < p.total_sessions ? `<button onclick="incrementProcedure('${p.id}')" class="px-3 py-1.5 rounded-xl bg-stone-900 text-yellow-300 text-xs font-bold active:scale-95">+1 splněno</button>` : `<span class="text-xs font-bold text-emerald-700">✓ Hotovo</span>`}
+        </div>
+        <div class="w-full h-2.5 bg-yellow-100 rounded-full overflow-hidden">
+          <div class="h-full bg-amber-500 rounded-full transition-all" style="width:${pct}%"></div>
+        </div>
+      </div>`;
+  }
+
+  // -------------------- 2. KAUZY & DETAIL --------------------
+  function renderCases() {
+    const list = state.cases.filter(c => c.status === state.casesFilter);
+    return `
+      <div class="flex items-center justify-between gap-2">
+        <div class="inline-flex bg-yellow-200/90 p-1 rounded-xl border border-yellow-300">
+          <button onclick="state.casesFilter='active';render()" class="px-3.5 py-1.5 rounded-lg text-xs font-bold ${state.casesFilter==='active'?'bg-white text-stone-900 shadow-sm':'text-stone-600'}">Aktivní</button>
+          <button onclick="state.casesFilter='resolved';render()" class="px-3.5 py-1.5 rounded-lg text-xs font-bold ${state.casesFilter==='resolved'?'bg-white text-stone-900 shadow-sm':'text-stone-600'}">Vyřešené</button>
+        </div>
+        <button onclick="openCaseForm()" class="px-3 py-1.5 rounded-xl bg-stone-900 text-yellow-300 text-xs font-bold">+ Nová kauza</button>
+      </div>
+      ${list.length ? `<div class="space-y-2.5">${list.map(c => {
+        const evCount = state.events.filter(e => e.case_id === c.id).length;
+        const docCount = state.documents.filter(d => d.case_id === c.id).length;
+        return `
+          <div onclick="openCaseDetail('${c.id}')" class="bg-white rounded-2xl p-4 border border-yellow-300 shadow-sm active:scale-[0.99] transition cursor-pointer">
+            <div class="flex items-start justify-between">
+              <div>
+                <div class="font-bold text-sm text-stone-900">${esc(c.title)}</div>
+                <div class="text-xs text-stone-500 mt-0.5">${c.body_part ? esc(c.body_part) + ' • ' : ''}Od ${fmtDate(c.start_date)}</div>
+              </div>
+              <span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full ${c.status==='active'?'bg-amber-100 text-amber-900':'bg-emerald-100 text-emerald-800'}">${c.status==='active'?'Aktivní':'Vyřešeno'}</span>
+            </div>
+            ${c.notes ? `<p class="text-xs text-stone-600 mt-2 line-clamp-2">${esc(c.notes)}</p>` : ''}
+            <div class="flex gap-3 mt-3 text-[11px] text-stone-500 font-semibold">
+              <span>📝 ${evCount} záznamů</span>
+              <span>📄 ${docCount} dokumentů</span>
+            </div>
+          </div>`;
+      }).join('')}</div>` : `<div class="bg-white/80 rounded-2xl p-8 border border-dashed border-yellow-400 text-xs text-stone-500 text-center">V této kategorii zatím nic není.</div>`}`;
+  }
+
+  function renderCaseDetail(c) {
+    if (!c) return '';
+    const events = state.events.filter(e => e.case_id === c.id).map(e => ({ kind: 'event', date: e.event_date, data: e }));
+    const docs = state.documents.filter(d => d.case_id === c.id).map(d => ({ kind: 'doc', date: d.doc_date || d.created_at, data: d }));
+    const meds = state.meds.filter(m => m.case_id === c.id).map(m => ({ kind: 'med', date: m.start_date || m.created_at, data: m }));
+    const timeline = [...events, ...docs, ...meds].sort((a, b) => new Date(b.date) - new Date(a.date));
+
+    const typeLabels = { appointment: '📅 Návštěva', symptom: '🩺 Příznak', procedure: '💆 Procedura', exam: '🔬 Vyšetření', prevention: '🛡️ Prevence' };
+
+    return `
+      <div class="bg-white rounded-2xl p-4 border border-yellow-300 shadow-sm space-y-3">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold px-2.5 py-1 rounded-full ${c.status==='active'?'bg-amber-100 text-amber-900':'bg-emerald-100 text-emerald-800'}">${c.status==='active'?'Aktivní kauza':'Vyřešená kauza'}</span>
+          <div class="flex gap-2">
+            <button onclick="toggleCaseStatus('${c.id}', '${c.status==='active'?'resolved':'active'}')" class="text-xs font-bold text-stone-900 bg-yellow-200 px-2.5 py-1 rounded-lg">${c.status==='active'?'Označit vyřešené':'Znovu otevřít'}</button>
+            <button onclick="deleteRecord('health_cases', '${c.id}', true)" class="text-xs font-bold text-rose-700 bg-rose-100 px-2.5 py-1 rounded-lg">Smazat</button>
+          </div>
+        </div>
+        ${c.notes ? `<p class="text-xs text-stone-600">${esc(c.notes)}</p>` : ''}
+        <div class="grid grid-cols-3 gap-2 pt-1">
+          <button onclick="openEventForm('symptom', '${c.id}')" class="py-2 rounded-xl bg-yellow-100 border border-yellow-300 text-xs font-bold text-stone-900">+ Zápis</button>
+          <button onclick="openEventForm('appointment', '${c.id}')" class="py-2 rounded-xl bg-yellow-100 border border-yellow-300 text-xs font-bold text-stone-900">+ Termín</button>
+          <button onclick="openDocForm('${c.id}')" class="py-2 rounded-xl bg-yellow-100 border border-yellow-300 text-xs font-bold text-stone-900">+ Foto/PDF</button>
+        </div>
+      </div>
+
+      <section class="space-y-3">
+        <h2 class="text-xs font-extrabold uppercase tracking-wider text-stone-700">Časová osa (${timeline.length})</h2>
+        ${timeline.length ? `<div class="space-y-3 border-l-2 border-amber-400 ml-2 pl-4">${timeline.map(item => {
+          if (item.kind === 'event') {
+            const e = item.data;
+            return `
+              <div class="bg-white rounded-2xl p-3.5 border border-yellow-300 shadow-sm relative">
+                <span class="w-2.5 h-2.5 rounded-full bg-stone-900 absolute -left-[22px] top-4 ring-4 ring-yellow-100"></span>
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <div class="text-[11px] font-bold text-amber-800">${typeLabels[e.event_type] || e.event_type} • ${fmtDateTime(e.event_date)}</div>
+                    <div class="font-bold text-sm text-stone-900 mt-0.5">${esc(e.title)}</div>
+                  </div>
+                  <button onclick="deleteRecord('health_events', '${e.id}')" class="text-stone-300 hover:text-rose-500 text-xs">✕</button>
+                </div>
+                ${e.severity ? `<div class="text-xs text-amber-700 font-bold mt-1">Intenzita: ${e.severity}/10</div>` : ''}
+                ${e.doctor_id ? `<div class="text-xs text-stone-500 mt-0.5">👨‍⚕️ ${esc(getDoctorName(e.doctor_id))}</div>` : ''}
+                ${e.notes ? `<p class="text-xs text-stone-600 mt-1.5 whitespace-pre-line">${esc(e.notes)}</p>` : ''}
+                ${e.event_type === 'procedure' && e.total_sessions ? `
+                  <div class="mt-2.5 pt-2.5 border-t border-yellow-100 flex items-center justify-between gap-2">
+                    <span class="text-xs font-bold text-stone-700">Postup: ${e.completed_sessions}/${e.total_sessions}</span>
+                    ${e.completed_sessions < e.total_sessions ? `<button onclick="incrementProcedure('${e.id}')" class="px-2.5 py-1 rounded-lg bg-stone-900 text-yellow-300 text-xs font-bold">+1 splněno</button>` : `<span class="text-xs text-emerald-700 font-bold">✓ Hotovo</span>`}
+                  </div>` : ''}
+                ${e.event_type === 'appointment' ? `<button onclick="downloadICS('${e.id}')" class="mt-2 text-[11px] font-bold text-amber-800 underline">📅 Přidat do kalendáře (.ics)</button>` : ''}
+              </div>`;
+          }
+          if (item.kind === 'doc') {
+            const d = item.data;
+            return `
+              <div class="bg-white rounded-2xl p-3.5 border border-yellow-300 shadow-sm relative flex items-center justify-between gap-2">
+                <span class="w-2.5 h-2.5 rounded-full bg-amber-500 absolute -left-[22px] top-4 ring-4 ring-yellow-100"></span>
+                <div onclick="openDocumentViewer('${d.id}')" class="cursor-pointer flex-1">
+                  <div class="text-[11px] font-bold text-amber-700">📄 Dokument • ${fmtDate(d.doc_date)}</div>
+                  <div class="font-bold text-sm text-stone-900 mt-0.5">${esc(d.title)}</div>
+                  ${d.notes ? `<div class="text-xs text-stone-500">${esc(d.notes)}</div>` : ''}
+                </div>
+                <button onclick="openDocumentViewer('${d.id}')" class="px-2.5 py-1.5 rounded-lg bg-stone-900 text-yellow-300 text-xs font-bold">Otevřít</button>
+              </div>`;
+          }
+          const m = item.data;
+          return `
+            <div class="bg-white rounded-2xl p-3.5 border border-yellow-300 shadow-sm relative">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-600 absolute -left-[22px] top-4 ring-4 ring-yellow-100"></span>
+              <div class="text-[11px] font-bold text-emerald-700">💊 Lék • od ${fmtDate(m.start_date)}</div>
+              <div class="font-bold text-sm text-stone-900 mt-0.5">${esc(m.name)} ${m.dosage ? `(${esc(m.dosage)})` : ''}</div>
+              <div class="text-xs text-stone-500">${esc(m.frequency || '')} ${m.notes ? '• ' + esc(m.notes) : ''}</div>
+            </div>`;
+        }).join('')}</div>` : `<div class="bg-white/80 rounded-2xl p-6 border border-dashed border-yellow-400 text-xs text-stone-500 text-center">Zatím žádné záznamy v této kauze.</div>`}
+      </section>`;
+  }
+
+  // -------------------- 3. KARTOTÉKA --------------------
+  function renderRecords() {
+    const sub = state.recordsSubTab;
+    let body = '';
+
+    if (sub === 'meds') {
+      body = `
+        <div class="flex justify-end"><button onclick="openMedForm()" class="px-3 py-1.5 rounded-xl bg-stone-900 text-yellow-300 text-xs font-bold">+ Přidat lék</button></div>
+        ${state.meds.length ? `<div class="space-y-2.5">${state.meds.map(m => `
+          <div class="bg-white rounded-2xl p-3.5 border border-yellow-300 shadow-sm">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <div class="font-bold text-sm text-stone-900">${esc(m.name)} ${m.dosage ? `<span class="text-stone-500 font-normal">(${esc(m.dosage)})</span>` : ''}</div>
+                <div class="text-xs text-stone-500 mt-0.5">${esc(m.frequency || 'Bez dávkování')} • od ${fmtDate(m.start_date)}${m.end_date ? ' do ' + fmtDate(m.end_date) : ''}</div>
+                ${m.notes ? `<div class="text-xs text-stone-600 mt-1">${esc(m.notes)}</div>` : ''}
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button onclick="toggleMedActive('${m.id}', ${!m.is_active})" class="text-[11px] font-bold px-2 py-1 rounded-lg ${m.is_active?'bg-emerald-100 text-emerald-800':'bg-stone-100 text-stone-500'}">${m.is_active?'Aktivní':'Ukončeno'}</button>
+                <button onclick="deleteRecord('health_medications', '${m.id}')" class="text-stone-300 hover:text-rose-500 px-1">✕</button>
+              </div>
+            </div>
+          </div>`).join('')}</div>` : `<div class="bg-white/80 rounded-2xl p-8 border border-dashed border-yellow-400 text-xs text-stone-500 text-center">Zatím žádné léky</div>`}`;
+    } else if (sub === 'vacc') {
+      body = `
+        <div class="flex justify-end"><button onclick="openVaccForm()" class="px-3 py-1.5 rounded-xl bg-stone-900 text-yellow-300 text-xs font-bold">+ Přidat očkování</button></div>
+        ${state.vaccinations.length ? `<div class="space-y-2.5">${state.vaccinations.map(v => {
+          const d = daysUntil(v.next_due_date);
+          let statusHtml = '<span class="text-xs font-bold text-emerald-700">🟢 Bez termínu přeočkování</span>';
+          if (d !== null) {
+            if (d < 0) statusHtml = '<span class="text-xs font-bold text-rose-600">🔴 Po termínu přeočkování</span>';
+            else if (d <= 60) statusHtml = `<span class="text-xs font-bold text-amber-700">🟡 Přeočkování za ${d} dní</span>`;
+            else statusHtml = `<span class="text-xs font-bold text-emerald-700">🟢 Platné (do ${fmtDate(v.next_due_date)})</span>`;
+          }
+          return `
+            <div class="bg-white rounded-2xl p-3.5 border border-yellow-300 shadow-sm">
+              <div class="flex items-start justify-between">
+                <div>
+                  <div class="font-bold text-sm text-stone-900">💉 ${esc(v.vaccine_name)}</div>
+                  ${v.disease ? `<div class="text-xs text-stone-500">${esc(v.disease)}</div>` : ''}
+                  <div class="text-xs text-stone-500 mt-1">Aplikováno: ${fmtDate(v.date_administered)}${v.batch_no ? ' • šarže: ' + esc(v.batch_no) : ''}</div>
+                  <div class="mt-1.5">${statusHtml}</div>
+                </div>
+                <button onclick="deleteRecord('health_vaccinations', '${v.id}')" class="text-stone-300 hover:text-rose-500">✕</button>
+              </div>
+            </div>`;
+        }).join('')}</div>` : `<div class="bg-white/80 rounded-2xl p-8 border border-dashed border-yellow-400 text-xs text-stone-500 text-center">Zatím žádné záznamy o očkování</div>`}`;
+    } else {
+      body = `
+        <div class="flex justify-end"><button onclick="openDoctorForm()" class="px-3 py-1.5 rounded-xl bg-stone-900 text-yellow-300 text-xs font-bold">+ Přidat lékaře</button></div>
+        ${state.doctors.length ? `<div class="space-y-2.5">${state.doctors.map(d => `
+          <div class="bg-white rounded-2xl p-3.5 border border-yellow-300 shadow-sm">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <div class="font-bold text-sm text-stone-900">${esc(d.name)}</div>
+                <div class="text-xs text-amber-800 font-semibold">${esc(d.specialty || '')}${d.clinic_name ? ' • ' + esc(d.clinic_name) : ''}</div>
+                ${d.address ? `<div class="text-xs text-stone-500 mt-1">📍 ${esc(d.address)}</div>` : ''}
+                ${d.notes ? `<div class="text-xs text-stone-500 mt-1">${esc(d.notes)}</div>` : ''}
+              </div>
+              <button onclick="deleteRecord('health_doctors', '${d.id}')" class="text-stone-300 hover:text-rose-500">✕</button>
+            </div>
+            <div class="flex gap-2 mt-3">
+              ${d.phone ? `<a href="tel:${esc(d.phone)}" class="px-3 py-1.5 rounded-xl bg-yellow-300 text-stone-900 text-xs font-bold">📞 ${esc(d.phone)}</a>` : ''}
+              ${d.address ? `<a href="https://maps.google.com/?q=${encodeURIComponent(d.address)}" target="_blank" class="px-3 py-1.5 rounded-xl bg-stone-100 text-stone-800 text-xs font-bold">🗺️ Navigovat</a>` : ''}
+            </div>
+          </div>`).join('')}</div>` : `<div class="bg-white/80 rounded-2xl p-8 border border-dashed border-yellow-400 text-xs text-stone-500 text-center">Zatím žádní uložení lékaři</div>`}`;
+    }
+
+    return `
+      <div class="grid grid-cols-3 bg-yellow-200/90 p-1 rounded-xl border border-yellow-300">
+        <button onclick="state.recordsSubTab='meds';render()" class="py-1.5 rounded-lg text-xs font-bold ${sub==='meds'?'bg-white text-stone-900 shadow-sm':'text-stone-600'}">Léky</button>
+        <button onclick="state.recordsSubTab='vacc';render()" class="py-1.5 rounded-lg text-xs font-bold ${sub==='vacc'?'bg-white text-stone-900 shadow-sm':'text-stone-600'}">Očkování</button>
+        <button onclick="state.recordsSubTab='doctors';render()" class="py-1.5 rounded-lg text-xs font-bold ${sub==='doctors'?'bg-white text-stone-900 shadow-sm':'text-stone-600'}">Lékaři</button>
+      </div>
+      ${body}`;
+  }
+
+  // -------------------- 4. DOKUMENTY --------------------
+  function renderDocs() {
+    const q = state.docsSearch.toLowerCase();
+    const list = state.documents.filter(d => {
+      const matchType = state.docsFilter === 'all' || d.doc_type === state.docsFilter;
+      const matchQ = !q || (d.title || '').toLowerCase().includes(q) || (d.notes || '').toLowerCase().includes(q) || getCaseTitle(d.case_id).toLowerCase().includes(q);
+      return matchType && matchQ;
+    });
+    const types = [['all','Vše'], ['report','Zprávy'], ['blood','Krev'], ['imaging','RTG/MRI'], ['photo','Foto']];
+
+    return `
+      <div class="space-y-3">
+        <input type="search" value="${esc(state.docsSearch)}" oninput="state.docsSearch=this.value;render()" placeholder="Hledat zprávu, kauzu, poznámku..."
+          class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-yellow-300 text-sm focus:outline-none focus:ring-2 focus:ring-yellow-400" />
+        <div class="flex gap-1.5 overflow-x-auto hide-scrollbar">
+          ${types.map(([k, lbl]) => `
+            <button onclick="state.docsFilter='${k}';render()" class="px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 ${state.docsFilter===k?'bg-stone-900 text-yellow-300':'bg-white border border-yellow-300 text-stone-700'}">${lbl}</button>
+          `).join('')}
+        </div>
+      </div>
+      ${list.length ? `<div class="grid grid-cols-1 gap-2.5">${list.map(d => {
+        const isPdf = d.file_path.toLowerCase().endsWith('.pdf');
+        const cTitle = getCaseTitle(d.case_id);
+        return `
+          <div class="bg-white rounded-2xl p-3.5 border border-yellow-300 shadow-sm flex items-center justify-between gap-3">
+            <div onclick="openDocumentViewer('${d.id}')" class="flex items-center gap-3 flex-1 cursor-pointer min-w-0">
+              <div class="w-11 h-11 rounded-xl bg-yellow-100 border border-yellow-200 flex items-center justify-center text-xl shrink-0">${isPdf ? '📑' : '🖼️'}</div>
+              <div class="min-w-0">
+                <div class="font-bold text-sm text-stone-900 truncate">${esc(d.title)}</div>
+                <div class="text-xs text-stone-500">${fmtDate(d.doc_date)}${cTitle ? ' • 🏷️ ' + esc(cTitle) : ''}</div>
+              </div>
+            </div>
+            <button onclick="deleteDocument('${d.id}', '${esc(d.file_path)}')" class="p-2 text-stone-300 hover:text-rose-500">✕</button>
+          </div>`;
+      }).join('')}</div>` : `<div class="bg-white/80 rounded-2xl p-8 border border-dashed border-yellow-400 text-xs text-stone-500 text-center">Žádné dokumenty</div>`}`;
+  }
+
+  // ==================== RYCHLÉ PŘIDÁNÍ & FORMULÁŘE ====================
+  function openQuickAdd() {
+    openModal(`
+      <h3 class="text-base font-bold text-stone-900 mb-3">Co chceš přidat?</h3>
+      <div class="space-y-2">
+        <button onclick="openEventForm('symptom')" class="w-full text-left p-3.5 rounded-2xl bg-yellow-50 hover:bg-yellow-100 border border-yellow-200 flex items-center gap-3 font-bold text-sm text-stone-900"><span>🩺</span><span>Nový příznak / zápis stavu</span></button>
+        <button onclick="openEventForm('appointment')" class="w-full text-left p-3.5 rounded-2xl bg-yellow-50 hover:bg-yellow-100 border border-yellow-200 flex items-center gap-3 font-bold text-sm text-stone-900"><span>📅</span><span>Naplánovat návštěvu / prevenci</span></button>
+        <button onclick="openDocForm()" class="w-full text-left p-3.5 rounded-2xl bg-yellow-50 hover:bg-yellow-100 border border-yellow-200 flex items-center gap-3 font-bold text-sm text-stone-900"><span>📷</span><span>Vyfotit / nahrát zprávu (foto, PDF)</span></button>
+        <button onclick="openEventForm('procedure')" class="w-full text-left p-3.5 rounded-2xl bg-yellow-50 hover:bg-yellow-100 border border-yellow-200 flex items-center gap-3 font-bold text-sm text-stone-900"><span>💆</span><span>Přidat sérii procedur (rehabilitace)</span></button>
+        <button onclick="openCaseForm()" class="w-full text-left p-3.5 rounded-2xl bg-yellow-50 hover:bg-yellow-100 border border-yellow-200 flex items-center gap-3 font-bold text-sm text-stone-900"><span>🩹</span><span>Nová zdravotní kauza</span></button>
+        <div class="grid grid-cols-3 gap-2 pt-1">
+          <button onclick="openMedForm()" class="p-2.5 rounded-xl bg-stone-900 text-yellow-300 text-xs font-bold text-center">💊 Lék</button>
+          <button onclick="openVaccForm()" class="p-2.5 rounded-xl bg-stone-900 text-yellow-300 text-xs font-bold text-center">💉 Očkování</button>
+          <button onclick="openDoctorForm()" class="p-2.5 rounded-xl bg-stone-900 text-yellow-300 text-xs font-bold text-center">👨‍⚕️ Lékař</button>
+        </div>
+      </div>`);
+  }
+
+  function caseOptionsHtml(selectedId = '') {
+    return `<option value="">-- Bez vazby na kauzu --</option>` +
+      state.cases.map(c => `<option value="${c.id}" ${c.id===selectedId?'selected':''}>${esc(c.title)} (${c.status==='active'?'aktivní':'vyřešeno'})</option>`).join('');
+  }
+
+  function doctorOptionsHtml(selectedId = '') {
+    return `<option value="">-- Vybrat lékaře --</option>` +
+      state.doctors.map(d => `<option value="${d.id}" ${d.id===selectedId?'selected':''}>${esc(d.name)}${d.specialty?' – '+esc(d.specialty):''}</option>`).join('');
+  }
+
+  // --- Profil / Nouzová ID karta ---
+  function openProfileModal() {
+    const p = state.profile || {};
+    openModal(`
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-base font-bold text-stone-900">🆔 Nouzová zdravotní karta</h3>
+        <button onclick="logout()" class="text-xs font-bold text-rose-700 bg-rose-100 px-3 py-1.5 rounded-xl">Odhlásit se</button>
+      </div>
+      <form onsubmit="saveProfile(event)" class="space-y-3">
+        <div><label class="text-xs font-semibold text-stone-600">Jméno a příjmení</label>
+          <input name="full_name" value="${esc(p.full_name)}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="text-xs font-semibold text-stone-600">Krevní skupina</label>
+            <input name="blood_type" value="${esc(p.blood_type)}" placeholder="např. A+" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+          <div><label class="text-xs font-semibold text-stone-600">Pojišťovna / číslo</label>
+            <input name="insurance_no" value="${esc(p.insurance_no)}" placeholder="např. VZP 111" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        </div>
+        <div><label class="text-xs font-semibold text-stone-600">Alergie</label>
+          <input name="allergies" value="${esc(p.allergies)}" placeholder="Léky, potraviny, pyly..." class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        <div><label class="text-xs font-semibold text-stone-600">Chronické diagnózy</label>
+          <textarea name="chronic_conditions" rows="2" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm">${esc(p.chronic_conditions)}</textarea></div>
+        <div><label class="text-xs font-semibold text-stone-600">Nouzový kontakt (ICE)</label>
+          <input name="emergency_contact" value="${esc(p.emergency_contact)}" placeholder="Jméno a telefon" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-stone-900 text-yellow-300 font-bold text-sm">Uložit kartu</button>
+      </form>`);
+  }
+
+  async function saveProfile(e) {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const payload = {
+      user_id: state.user.id,
+      full_name: f.get('full_name') || null,
+      blood_type: f.get('blood_type') || null,
+      insurance_no: f.get('insurance_no') || null,
+      allergies: f.get('allergies') || null,
+      chronic_conditions: f.get('chronic_conditions') || null,
+      emergency_contact: f.get('emergency_contact') || null,
+      updated_at: new Date().toISOString()
+    };
+    const { error } = await sb.from('health_profiles').upsert(payload, { onConflict: 'user_id' });
+    if (error) return showToast('Chyba: ' + error.message);
+    await loadAllData(); closeModal(); render(); showToast('ID karta uložena');
+  }
+
+  // --- Nová kauza ---
+  function openCaseForm() {
+    openModal(`
+      <h3 class="text-base font-bold text-stone-900 mb-3">🩹 Nová zdravotní kauza</h3>
+      <form onsubmit="saveCase(event)" class="space-y-3">
+        <div><label class="text-xs font-semibold text-stone-600">Název problému *</label>
+          <input name="title" required placeholder="např. Bolest pravého kolene" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="text-xs font-semibold text-stone-600">Část těla / oblast</label>
+            <input name="body_part" placeholder="Koleno, záda..." class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+          <div><label class="text-xs font-semibold text-stone-600">Začátek potíží</label>
+            <input type="date" name="start_date" value="${todayISO()}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        </div>
+        <div><label class="text-xs font-semibold text-stone-600">Poznámka</label>
+          <textarea name="notes" rows="2" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm"></textarea></div>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-stone-900 text-yellow-300 font-bold text-sm">Vytvořit kauzu</button>
+      </form>`);
+  }
+
+  async function saveCase(e) {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const { error } = await sb.from('health_cases').insert({
+      title: f.get('title'),
+      body_part: f.get('body_part') || null,
+      start_date: f.get('start_date') || todayISO(),
+      notes: f.get('notes') || null
+    });
+    if (error) return showToast('Chyba: ' + error.message);
+    await loadAllData(); closeModal(); render(); showToast('Kauza vytvořena');
+  }
+
+  async function toggleCaseStatus(id, status) {
+    const { error } = await sb.from('health_cases').update({ status }).eq('id', id);
+    if (error) return showToast('Chyba: ' + error.message);
+    await loadAllData(); render(); showToast('Stav aktualizován');
+  }
+
+  // --- Událost ---
+  function openEventForm(type = 'symptom', presetCaseId = '') {
+    const titles = { symptom: '🩺 Nový příznak / zápis', appointment: '📅 Naplánovat návštěvu', procedure: '💆 Nová série procedur', prevention: '🛡️ Preventivní prohlídka' };
+    openModal(`
+      <h3 class="text-base font-bold text-stone-900 mb-3">${titles[type] || 'Nový záznam'}</h3>
+      <form onsubmit="saveEvent(event)" class="space-y-3">
+        <div><label class="text-xs font-semibold text-stone-600">Typ záznamu</label>
+          <select name="event_type" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
+            <option value="symptom" ${type==='symptom'?'selected':''}>Příznak / zápis stavu</option>
+            <option value="appointment" ${type==='appointment'?'selected':''}>Návštěva lékaře / termín</option>
+            <option value="procedure" ${type==='procedure'?'selected':''}>Série procedur (rehabilitace)</option>
+            <option value="exam" ${type==='exam'?'selected':''}>Vyšetření / odběr</option>
+            <option value="prevention" ${type==='prevention'?'selected':''}>Preventivní prohlídka</option>
+          </select></div>
+        <div><label class="text-xs font-semibold text-stone-600">Název *</label>
+          <input name="title" required placeholder="${type==='procedure'?'např. Fyzioterapie':'např. Kontrola ortopedie'}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="text-xs font-semibold text-stone-600">Datum a čas</label>
+            <input type="datetime-local" name="event_date" value="${nowLocalISO()}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+          ${type === 'procedure'
+            ? `<div><label class="text-xs font-semibold text-stone-600">Počet procedur</label><input type="number" min="1" name="total_sessions" value="10" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>`
+            : `<div><label class="text-xs font-semibold text-stone-600">Bolest / intenzita (1–10)</label><input type="number" min="1" max="10" name="severity" placeholder="volitelné" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>`}
+        </div>
+        <div><label class="text-xs font-semibold text-stone-600">Přiřadit ke kauze</label>
+          <select name="case_id" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">${caseOptionsHtml(presetCaseId || state.activeCaseId || '')}</select></div>
+        <div><label class="text-xs font-semibold text-stone-600">Lékař</label>
+          <select name="doctor_id" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">${doctorOptionsHtml()}</select></div>
+        <div><label class="text-xs font-semibold text-stone-600">Poznámka</label>
+          <textarea name="notes" rows="2" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm"></textarea></div>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-stone-900 text-yellow-300 font-bold text-sm">Uložit záznam</button>
+      </form>`);
+  }
+
+  async function saveEvent(e) {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const total = f.get('total_sessions') ? parseInt(f.get('total_sessions'), 10) : null;
+    const sev = f.get('severity') ? parseInt(f.get('severity'), 10) : null;
+    const { error } = await sb.from('health_events').insert({
+      event_type: f.get('event_type'),
+      title: f.get('title'),
+      event_date: new Date(f.get('event_date')).toISOString(),
+      case_id: f.get('case_id') || null,
+      doctor_id: f.get('doctor_id') || null,
+      severity: sev,
+      total_sessions: total,
+      completed_sessions: 0,
+      notes: f.get('notes') || null
+    });
+    if (error) return showToast('Chyba: ' + error.message);
+    await loadAllData(); closeModal(); render(); showToast('Záznam uložen');
+  }
+
+  async function incrementProcedure(id) {
+    const ev = state.events.find(x => x.id === id);
+    if (!ev) return;
+    const next = Math.min(ev.total_sessions || 999, (ev.completed_sessions || 0) + 1);
+    const { error } = await sb.from('health_events').update({ completed_sessions: next }).eq('id', id);
+    if (error) return showToast('Chyba: ' + error.message);
+    await loadAllData(); render(); showToast(`Splněno ${next}/${ev.total_sessions}`);
+  }
+
+  // --- Dokument / Fotka zprávy ---
+  function openDocForm(presetCaseId = '') {
+    openModal(`
+      <h3 class="text-base font-bold text-stone-900 mb-3">📷 Nahrát zprávu nebo fotku</h3>
+      <form onsubmit="saveDoc(event)" class="space-y-3">
+        <div><label class="text-xs font-semibold text-stone-600">Soubor (foto nebo PDF) *</label>
+          <input type="file" name="file" required accept="image/*,application/pdf" class="w-full mt-1 text-xs file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:bg-yellow-300 file:text-stone-900 file:font-bold" /></div>
+        <div><label class="text-xs font-semibold text-stone-600">Název dokumentu *</label>
+          <input name="title" required placeholder="např. Zpráva ortopedie / Krevní obraz" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="text-xs font-semibold text-stone-600">Typ</label>
+            <select name="doc_type" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">
+              <option value="report">Lékařská zpráva</option>
+              <option value="blood">Krev / laboratoř</option>
+              <option value="imaging">RTG / MRI / Sono</option>
+              <option value="photo">Fotka (otok, vyrážka)</option>
+              <option value="other">Jiné</option>
+            </select></div>
+          <div><label class="text-xs font-semibold text-stone-600">Datum</label>
+            <input type="date" name="doc_date" value="${todayISO()}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        </div>
+        <div><label class="text-xs font-semibold text-stone-600">Přiřadit ke kauze</label>
+          <select name="case_id" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">${caseOptionsHtml(presetCaseId || state.activeCaseId || '')}</select></div>
+        <div><label class="text-xs font-semibold text-stone-600">Poznámka</label>
+          <input name="notes" placeholder="Klíčová slova pro vyhledávání..." class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        <button type="submit" id="upload-btn" class="w-full py-2.5 rounded-xl bg-stone-900 text-yellow-300 font-bold text-sm">Nahrát dokument</button>
+      </form>`);
+  }
+
+  async function saveDoc(e) {
+    e.preventDefault();
+    const btn = document.getElementById('upload-btn');
+    btn.disabled = true; btn.textContent = 'Nahrávám...';
+    try {
+      const f = new FormData(e.target);
+      const rawFile = f.get('file');
+      const { blob, ext, mime } = await prepareFileForUpload(rawFile);
+      const path = `${state.user.id}/${Date.now()}.${ext}`;
+      const up = await sb.storage.from('health-docs').upload(path, blob, { contentType: mime });
+      if (up.error) throw up.error;
+
+      const { error } = await sb.from('health_documents').insert({
+        title: f.get('title'),
+        doc_type: f.get('doc_type'),
+        doc_date: f.get('doc_date') || todayISO(),
+        case_id: f.get('case_id') || null,
+        notes: f.get('notes') || null,
+        file_path: path
+      });
+      if (error) throw error;
+      await loadAllData(); closeModal(); render(); showToast('Dokument nahrán');
+    } catch (err) {
+      btn.disabled = false; btn.textContent = 'Nahrát dokument';
+      showToast('Chyba: ' + err.message);
+    }
+  }
+
+  async function openDocumentViewer(docId) {
+    const doc = state.documents.find(d => d.id === docId);
+    if (!doc) return;
+    showToast('Otevírám dokument...');
+    const { data, error } = await sb.storage.from('health-docs').createSignedUrl(doc.file_path, 3600);
+    if (error) return showToast('Chyba: ' + error.message);
+    if (doc.file_path.toLowerCase().endsWith('.pdf')) {
+      window.open(data.signedUrl, '_blank');
+    } else {
+      openModal(`
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="text-sm font-bold text-stone-900 truncate pr-2">${esc(doc.title)}</h3>
+          <a href="${data.signedUrl}" target="_blank" class="text-xs font-bold text-amber-800 underline shrink-0">Plná velikost ↗</a>
+        </div>
+        <img src="${data.signedUrl}" alt="${esc(doc.title)}" class="w-full rounded-2xl border border-yellow-300" />
+        ${doc.notes ? `<p class="text-xs text-stone-600 mt-3">${esc(doc.notes)}</p>` : ''}`);
+    }
+  }
+
+  async function deleteDocument(id, filePath) {
+    if (!confirm('Opravdu smazat tento dokument?')) return;
+    await sb.storage.from('health-docs').remove([filePath]);
+    await sb.from('health_documents').delete().eq('id', id);
+    await loadAllData(); render(); showToast('Dokument smazán');
+  }
+
+  // --- Léky ---
+  function openMedForm() {
+    openModal(`
+      <h3 class="text-base font-bold text-stone-900 mb-3">💊 Přidat lék / doplněk</h3>
+      <form onsubmit="saveMed(event)" class="space-y-3">
+        <div><label class="text-xs font-semibold text-stone-600">Název léku *</label>
+          <input name="name" required placeholder="např. Ibalgin 400" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="text-xs font-semibold text-stone-600">Síla / dávka</label>
+            <input name="dosage" placeholder="400 mg" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+          <div><label class="text-xs font-semibold text-stone-600">Dávkování</label>
+            <input name="frequency" placeholder="1-0-1" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="text-xs font-semibold text-stone-600">Od</label>
+            <input type="date" name="start_date" value="${todayISO()}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+          <div><label class="text-xs font-semibold text-stone-600">Do (volitelné)</label>
+            <input type="date" name="end_date" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        </div>
+        <div><label class="text-xs font-semibold text-stone-600">Přiřadit ke kauze</label>
+          <select name="case_id" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm bg-white">${caseOptionsHtml(state.activeCaseId || '')}</select></div>
+        <div><label class="text-xs font-semibold text-stone-600">Poznámka</label>
+          <input name="notes" placeholder="Po jídle, reakce..." class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-stone-900 text-yellow-300 font-bold text-sm">Uložit lék</button>
+      </form>`);
+  }
+
+  async function saveMed(e) {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const { error } = await sb.from('health_medications').insert({
+      name: f.get('name'),
+      dosage: f.get('dosage') || null,
+      frequency: f.get('frequency') || null,
+      start_date: f.get('start_date') || todayISO(),
+      end_date: f.get('end_date') || null,
+      case_id: f.get('case_id') || null,
+      notes: f.get('notes') || null,
+      is_active: true
+    });
+    if (error) return showToast('Chyba: ' + error.message);
+    await loadAllData(); closeModal(); render(); showToast('Lék přidán');
+  }
+
+  async function toggleMedActive(id, isActive) {
+    const { error } = await sb.from('health_medications').update({ is_active: isActive }).eq('id', id);
+    if (error) return showToast('Chyba: ' + error.message);
+    await loadAllData(); render();
+  }
+
+  // --- Očkování ---
+  function openVaccForm() {
+    openModal(`
+      <h3 class="text-base font-bold text-stone-900 mb-3">💉 Přidat očkování</h3>
+      <form onsubmit="saveVacc(event)" class="space-y-3">
+        <div><label class="text-xs font-semibold text-stone-600">Název vakcíny / nemoci *</label>
+          <input name="vaccine_name" required placeholder="např. Tetanus / FSME-IMMUN" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        <div><label class="text-xs font-semibold text-stone-600">Onemocnění (volitelné)</label>
+          <input name="disease" placeholder="Klíšťová encefalitida" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="text-xs font-semibold text-stone-600">Datum aplikace *</label>
+            <input type="date" name="date_administered" required value="${todayISO()}" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+          <div><label class="text-xs font-semibold text-stone-600">Další přeočkování</label>
+            <input type="date" name="next_due_date" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        </div>
+        <div><label class="text-xs font-semibold text-stone-600">Šarže / poznámka</label>
+          <input name="batch_no" placeholder="Číslo šarže" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-stone-900 text-yellow-300 font-bold text-sm">Uložit očkování</button>
+      </form>`);
+  }
+
+  async function saveVacc(e) {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const { error } = await sb.from('health_vaccinations').insert({
+      vaccine_name: f.get('vaccine_name'),
+      disease: f.get('disease') || null,
+      date_administered: f.get('date_administered'),
+      next_due_date: f.get('next_due_date') || null,
+      batch_no: f.get('batch_no') || null
+    });
+    if (error) return showToast('Chyba: ' + error.message);
+    await loadAllData(); closeModal(); render(); showToast('Očkování uloženo');
+  }
+
+  // --- Lékaři ---
+  function openDoctorForm() {
+    openModal(`
+      <h3 class="text-base font-bold text-stone-900 mb-3">👨‍⚕️ Přidat lékaře</h3>
+      <form onsubmit="saveDoctor(event)" class="space-y-3">
+        <div><label class="text-xs font-semibold text-stone-600">Jméno lékaře *</label>
+          <input name="name" required placeholder="MUDr. Jan Novák" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="text-xs font-semibold text-stone-600">Obor</label>
+            <input name="specialty" placeholder="Praktik, Ortopedie..." class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+          <div><label class="text-xs font-semibold text-stone-600">Telefon</label>
+            <input name="phone" placeholder="+420 ..." class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        </div>
+        <div><label class="text-xs font-semibold text-stone-600">Klinika / ordinace</label>
+          <input name="clinic_name" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        <div><label class="text-xs font-semibold text-stone-600">Adresa</label>
+          <input name="address" class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        <div><label class="text-xs font-semibold text-stone-600">Poznámka</label>
+          <input name="notes" placeholder="Ordinační hodiny, objednávání..." class="w-full mt-1 px-3 py-2 rounded-xl border border-stone-300 text-sm" /></div>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-stone-900 text-yellow-300 font-bold text-sm">Uložit lékaře</button>
+      </form>`);
+  }
+
+  async function saveDoctor(e) {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const { error } = await sb.from('health_doctors').insert({
+      name: f.get('name'),
+      specialty: f.get('specialty') || null,
+      phone: f.get('phone') || null,
+      clinic_name: f.get('clinic_name') || null,
+      address: f.get('address') || null,
+      notes: f.get('notes') || null
+    });
+    if (error) return showToast('Chyba: ' + error.message);
+    await loadAllData(); closeModal(); render(); showToast('Lékař uložen');
+  }
+
+  async function deleteRecord(table, id, goBack = false) {
+    if (!confirm('Opravdu smazat tento záznam?')) return;
+    const { error } = await sb.from(table).delete().eq('id', id);
+    if (error) return showToast('Chyba: ' + error.message);
+    if (goBack) state.activeCaseId = null;
+    await loadAllData(); render(); showToast('Smazáno');
+  }
+
+  initAuth();
+</script>
+</body>
+</html>
