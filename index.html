@@ -272,7 +272,8 @@
     let pointerId = null;
     let startX = 0, startY = 0;
     let offsetX = 0, offsetY = 0;
-    let moved = false;
+let moved = false;
+    let suppressClick = false;
 
     fab.addEventListener('pointerdown', (e) => {
       if (e.button && e.button !== 0) return;
@@ -312,12 +313,12 @@
       if (pointerId !== e.pointerId) return;
       clearTimeout(pressTimer);
       if (isDragging) {
+        suppressClick = true;
+        setTimeout(() => { suppressClick = false; }, 350);
         fab.classList.remove('scale-110', 'ring-4', 'ring-yellow-400/80');
         try { fab.releasePointerCapture(pointerId); } catch {}
         const rect = fab.getBoundingClientRect();
         localStorage.setItem('health_fab_pos', JSON.stringify({ x: Math.round(rect.left), y: Math.round(rect.top) }));
-      } else if (!moved && e.type === 'pointerup') {
-        openQuickAdd();
       }
       isDragging = false;
       pointerId = null;
@@ -325,6 +326,14 @@
 
     fab.addEventListener('pointerup', endInteraction);
     fab.addEventListener('pointercancel', endInteraction);
+    fab.addEventListener('click', (e) => {
+      if (suppressClick) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      openQuickAdd();
+    });
   }
 
   function daysUntil(dateStr) {
@@ -796,16 +805,6 @@
       }).join('')}</div>` : `<div class="bg-white/80 rounded-2xl p-8 border border-dashed border-yellow-400 text-xs text-stone-500 text-center">V této kategorii zatím nic není.</div>`}`;
   }
 
-  function dashedUpArrowSvg(color = '#b45309') {
-    return `
-      <div class="absolute -left-[31px] -top-3 bottom-3 flex flex-col items-center pointer-events-none" title="Opakovaný průběh směrem k novějším datům">
-        <svg width="10" height="100%" viewBox="0 0 10 100" preserveAspectRatio="none" class="overflow-visible">
-          <polyline points="2,7 5,1 8,7" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
-          <line x1="5" y1="3" x2="5" y2="100" stroke="${color}" stroke-width="1.8" stroke-dasharray="4 3" vector-effect="non-scaling-stroke" />
-        </svg>
-      </div>`;
-  }
-
   function renderCaseDetail(c) {
     if (!c) return '';
 
@@ -830,25 +829,28 @@
     const timeline = state.showHiddenTimeline ? allItems : allItems.filter(x => !x.hidden);
     const totalCost = getCaseTotalCost(c.id);
 
-    const typeLabels = { appointment: '📅 Návštěva', symptom: '🩺 Příznak', procedure: '💆 Procedura', exam: '📅 Návštěva', prevention: '📅 Návštěva' };
+    const typeLabels = { appointment: '📅 Návštěva lékaře', symptom: '🩺 Symptom', procedure: '💆 Série procedur', exam: '📅 Návštěva lékaře', prevention: '📅 Návštěva lékaře' };
 
     return `
       <div class="bg-white rounded-2xl p-4 border border-yellow-300 shadow-sm space-y-3">
+        <!-- Řádek 1: Stav a náklady -->
         <div class="flex items-center justify-between flex-wrap gap-2">
-          <div class="flex items-center gap-2">
-            <span class="text-xs font-bold px-2.5 py-1 rounded-full ${c.status==='active'?'bg-amber-100 text-amber-900':'bg-emerald-100 text-emerald-800'}">${c.status==='active'?'Aktivní kauza':'Vyřešená kauza'}</span>
-            ${totalCost > 0 ? `<span class="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-900">💰 ${fmtPrice(totalCost)}</span>` : ''}
-          </div>
-          <div class="flex gap-1.5">
-            <button onclick="openCaseForm('${c.id}')" class="text-xs font-bold text-stone-800 bg-stone-100 px-2.5 py-1 rounded-lg">✏️ Upravit</button>
-            <button onclick="toggleCaseStatus('${c.id}', '${c.status==='active'?'resolved':'active'}')" class="text-xs font-bold text-stone-900 bg-yellow-200 px-2.5 py-1 rounded-lg">${c.status==='active'?'Vyřešeno':'Otevřít'}</button>
-            <button onclick="deleteRecord('health_cases', '${c.id}', true)" class="text-xs font-bold text-rose-700 bg-rose-100 px-2 py-1 rounded-lg">✕</button>
-          </div>
+          <span class="text-xs font-bold px-2.5 py-1 rounded-full ${c.status==='active'?'bg-amber-100 text-amber-900':'bg-emerald-100 text-emerald-800'}">${c.status==='active'?'Aktivní kauza':'Vyřešená kauza'}</span>
+          ${totalCost > 0 ? `<span class="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-900">💰 ${fmtPrice(totalCost)}</span>` : ''}
         </div>
+
         ${c.notes ? `<p class="text-xs text-stone-600">${esc(c.notes)}</p>` : ''}
-        <div class="grid grid-cols-3 gap-2 pt-1">
-          <button onclick="openEventForm('symptom', '${c.id}')" class="py-2 rounded-xl bg-yellow-100 border border-yellow-300 text-xs font-bold text-stone-900">+ Zápis</button>
-          <button onclick="openEventForm('appointment', '${c.id}')" class="py-2 rounded-xl bg-yellow-100 border border-yellow-300 text-xs font-bold text-stone-900">+ Termín</button>
+
+        <!-- Řádek 2: Správa kauzy (odděleno) -->
+        <div class="flex items-center gap-1.5 pt-2.5 border-t border-yellow-100">
+          <button onclick="openCaseForm('${c.id}')" class="text-xs font-bold text-stone-800 bg-stone-100 px-3 py-1.5 rounded-lg">✏️ Upravit</button>
+          <button onclick="toggleCaseStatus('${c.id}', '${c.status==='active'?'resolved':'active'}')" class="text-xs font-bold text-stone-900 bg-yellow-200 px-3 py-1.5 rounded-lg">${c.status==='active'?'Označit vyřešené':'Znovu otevřít'}</button>
+          <button onclick="deleteRecord('health_cases', '${c.id}', true)" title="Smazat kauzu" class="ml-auto text-xs font-bold text-rose-700 bg-rose-100 px-2.5 py-1.5 rounded-lg">✕</button>
+        </div>
+
+        <!-- Řádek 3: Rychlé přidání do kauzy -->
+        <div class="grid grid-cols-2 gap-2 pt-1">
+          <button onclick="openEventForm('appointment', '${c.id}')" class="py-2 rounded-xl bg-yellow-100 border border-yellow-300 text-xs font-bold text-stone-900">+ Nový záznam</button>
           <button onclick="openDocForm('${c.id}')" class="py-2 rounded-xl bg-yellow-100 border border-yellow-300 text-xs font-bold text-stone-900">+ Foto/PDF</button>
         </div>
       </div>
@@ -863,7 +865,7 @@
             </button>` : ''}
         </div>
 
-        ${timeline.length ? `<div class="space-y-3.5 border-l-2 border-amber-400 ml-3 pl-5">${timeline.map(item => {
+        ${timeline.length ? `<div class="space-y-3 border-l-2 border-amber-400 ml-2 pl-4">${timeline.map(item => {
           const hiddenCls = item.hidden ? 'opacity-60 border-dashed bg-stone-50' : 'bg-white';
           const hideBtn = item.hidden
             ? `<button onclick="toggleHideInTimeline('${item.table}', '${item.data.id}', false)" title="Vrátit do časové osy" class="px-1.5 py-0.5 rounded-md bg-yellow-200 text-stone-900 text-[11px] font-bold">👁️ Vrátit</button>`
@@ -874,24 +876,18 @@
             const sessions = getSessions(e);
             const isProc = e.event_type === 'procedure';
             const totalSess = e.total_sessions || sessions.length;
-            const isRepeatingProc = isProc && (sessions.length > 1 || totalSess > 1);
             const lastSessionDate = sessions.length > 0 ? sessions[sessions.length - 1].date : null;
             const isExpanded = !!state.expandedTimelineIds[e.id];
 
             return `
               <div class="${hiddenCls} rounded-2xl p-3.5 border border-yellow-300 shadow-sm relative">
-                <span class="w-2.5 h-2.5 rounded-full bg-stone-900 absolute -left-[26px] top-4 ring-4 ring-yellow-100"></span>
-                ${isRepeatingProc ? dashedUpArrowSvg('#b45309') : ''}
+                <span class="w-2.5 h-2.5 rounded-full bg-stone-900 absolute -left-[22px] top-4 ring-4 ring-yellow-100"></span>
                 <div class="flex items-start justify-between gap-2">
                   <div class="min-w-0">
                     <div class="text-[11px] font-bold text-amber-800">
-                      ${typeLabels[e.event_type] || e.event_type} • ${fmtDateTime(item.date)}
+                      ${typeLabels[e.event_type] || e.event_type} • ${fmtDateTime(item.date)}${isProc && lastSessionDate ? ` – ${fmtDate(lastSessionDate)}` : ''}
                     </div>
                     <div class="font-bold text-sm text-stone-900 mt-0.5">${esc(e.title)}</div>
-                    ${isRepeatingProc && lastSessionDate ? `
-                      <div class="inline-flex items-center gap-1 mt-1 text-[11px] font-bold text-amber-900 bg-amber-100/90 px-2 py-0.5 rounded-md border border-amber-300 border-dashed">
-                        <span>⇡</span><span>probíhá až do ${fmtDate(lastSessionDate)}</span>
-                      </div>` : ''}
                   </div>
                   <div class="flex items-center gap-0.5 shrink-0">
                     ${hideBtn}
@@ -939,7 +935,7 @@
             const d = item.data;
             return `
               <div class="${hiddenCls} rounded-2xl p-3.5 border border-yellow-300 shadow-sm relative flex items-center justify-between gap-2">
-                <span class="w-2.5 h-2.5 rounded-full bg-amber-500 absolute -left-[26px] top-4 ring-4 ring-yellow-100"></span>
+                <span class="w-2.5 h-2.5 rounded-full bg-amber-500 absolute -left-[22px] top-4 ring-4 ring-yellow-100"></span>
                 <div onclick="openDocumentViewer('${d.id}')" class="cursor-pointer flex-1 min-w-0">
                   <div class="text-[11px] font-bold text-amber-700">📄 ${esc(getDocCategoryLabel(d.doc_type))} • ${fmtDate(d.doc_date)}</div>
                   <div class="font-bold text-sm text-stone-900 mt-0.5 truncate">${esc(d.title)}</div>
@@ -955,19 +951,13 @@
           }
 
           const m = item.data;
-          const hasMedRange = !!(m.end_date || m.is_active);
           return `
             <div class="${hiddenCls} rounded-2xl p-3.5 border border-yellow-300 shadow-sm relative">
-              <span class="w-2.5 h-2.5 rounded-full bg-emerald-600 absolute -left-[26px] top-4 ring-4 ring-yellow-100"></span>
-              ${hasMedRange ? dashedUpArrowSvg('#059669') : ''}
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-600 absolute -left-[22px] top-4 ring-4 ring-yellow-100"></span>
               <div class="flex items-start justify-between gap-2">
                 <div>
-                  <div class="text-[11px] font-bold text-emerald-700">💊 Lék • od ${fmtDate(m.start_date)}</div>
+                  <div class="text-[11px] font-bold text-emerald-700">💊 Lék • od ${fmtDate(m.start_date)}${m.end_date ? ` do ${fmtDate(m.end_date)}` : ''}</div>
                   <div class="font-bold text-sm text-stone-900 mt-0.5">${esc(m.name)} ${m.dosage ? `(${esc(m.dosage)})` : ''}</div>
-                  ${hasMedRange ? `
-                    <div class="inline-flex items-center gap-1 mt-1 text-[11px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-300 border-dashed">
-                      <span>⇡</span><span>${m.end_date ? `do ${fmtDate(m.end_date)}` : 'aktuálně užíváno'}</span>
-                    </div>` : ''}
                 </div>
                 <div class="flex items-center gap-0.5 shrink-0">
                   ${hideBtn}
@@ -1120,8 +1110,8 @@
     openModal(`
       <h3 class="text-base font-bold text-stone-900 mb-3">Co chceš přidat?</h3>
       <div class="space-y-2">
-        <button onclick="openEventForm('symptom')" class="w-full text-left p-3.5 rounded-2xl bg-yellow-50 hover:bg-yellow-100 border border-yellow-200 flex items-center gap-3 font-bold text-sm text-stone-900"><span>🩺</span><span>Nový příznak / zápis stavu</span></button>
-        <button onclick="openEventForm('appointment')" class="w-full text-left p-3.5 rounded-2xl bg-yellow-50 hover:bg-yellow-100 border border-yellow-200 flex items-center gap-3 font-bold text-sm text-stone-900"><span>📅</span><span>Naplánovat návštěvu / termín</span></button>
+        <button onclick="openEventForm('symptom')" class="w-full text-left p-3.5 rounded-2xl bg-yellow-50 hover:bg-yellow-100 border border-yellow-200 flex items-center gap-3 font-bold text-sm text-stone-900"><span>🩺</span><span>Symptom</span></button>
+        <button onclick="openEventForm('appointment')" class="w-full text-left p-3.5 rounded-2xl bg-yellow-50 hover:bg-yellow-100 border border-yellow-200 flex items-center gap-3 font-bold text-sm text-stone-900"><span>📅</span><span>Návštěva lékaře</span></button>
         <button onclick="openDocForm()" class="w-full text-left p-3.5 rounded-2xl bg-yellow-50 hover:bg-yellow-100 border border-yellow-200 flex items-center gap-3 font-bold text-sm text-stone-900"><span>📷</span><span>Vyfotit / nahrát dokument (foto, PDF)</span></button>
         <button onclick="openEventForm('procedure')" class="w-full text-left p-3.5 rounded-2xl bg-yellow-50 hover:bg-yellow-100 border border-yellow-200 flex items-center gap-3 font-bold text-sm text-stone-900"><span>💆</span><span>Série procedur</span></button>
         <button onclick="openCaseForm()" class="w-full text-left p-3.5 rounded-2xl bg-yellow-50 hover:bg-yellow-100 border border-yellow-200 flex items-center gap-3 font-bold text-sm text-stone-900"><span>🩹</span><span>Nová zdravotní kauza</span></button>
@@ -1325,7 +1315,7 @@
     let effType = ev ? ev.event_type : type;
     if (effType === 'exam' || effType === 'prevention') effType = 'appointment';
     const isProc = effType === 'procedure';
-    const titles = { symptom: '🩺 Příznak / zápis', appointment: '📅 Návštěva / termín', procedure: '💆 Série procedur' };
+    const titles = { symptom: '🩺 Symptom', appointment: '📅 Návštěva lékaře', procedure: '💆 Série procedur' };
     const existingSessions = ev ? getSessions(ev) : [];
 
     openModal(`
