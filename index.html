@@ -853,8 +853,9 @@
         </div>
 
         <!-- Řádek 3: Rychlé přidání do kauzy -->
-        <div class="grid grid-cols-2 gap-2 pt-1">
-          <button onclick="openEventForm('appointment', '${c.id}')" class="py-2 rounded-xl bg-yellow-100 border border-yellow-300 text-xs font-bold text-stone-900">+ Nový záznam</button>
+        <div class="grid grid-cols-3 gap-2 pt-1">
+          <button onclick="openEventForm('appointment', '${c.id}')" class="py-2 rounded-xl bg-yellow-100 border border-yellow-300 text-xs font-bold text-stone-900">+ Záznam</button>
+          <button onclick="openMedForm()" class="py-2 rounded-xl bg-yellow-100 border border-yellow-300 text-xs font-bold text-stone-900">+ Lék</button>
           <button onclick="openDocForm('${c.id}')" class="py-2 rounded-xl bg-yellow-100 border border-yellow-300 text-xs font-bold text-stone-900">+ Foto/PDF</button>
         </div>
       </div>
