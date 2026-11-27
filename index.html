@@ -1081,7 +1081,7 @@
 
     return `
       <div class="space-y-3">
-        <div class="flex justify-end">
+        <div class="flex justify-start">
           <button onclick="openDocForm()" class="px-3.5 py-2 rounded-xl bg-stone-900 text-yellow-300 text-xs font-bold active:scale-95 transition">📷 Vyfotit / nahrát dokument</button>
         </div>
         <input type="search" value="${esc(state.docsSearch)}" oninput="state.docsSearch=this.value;render()" placeholder="Hledat zprávu, kauzu, poznámku..."
